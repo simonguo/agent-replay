@@ -211,3 +211,75 @@ console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:50,output_
   assert.equal(session.events[1].name, 'sum.js');
   assert.match(session.events[2].output, /adds two numbers/);
 });
+
+test('restore is atomic across the paths of a single scan and verifies content before writing', async () => {
+  const a = blob('snapshot A');
+  const b = blob('snapshot B');
+  const events = [
+    {},
+    { ...edit('first', null, a, 4), batch: 1 },
+    { ...edit('second', null, b, 4), batch: 1 },
+  ];
+  const session = { base: [], events };
+  assert.equal(restore(session, 1).count, 2);
+  const dest = path.join(tmp, 'damaged');
+  fs.writeFileSync(path.join(process.env.AGENT_REPLAY_HOME, 'blobs', a.id), 'corrupt');
+  assert.throws(() => restore(session, 1, dest), /Damaged/);
+  assert.ok(!fs.existsSync(dest));
+});
+test('verify finds the first failing batch even if the last version passes', async () => {
+  const { verify } = await import('../lib/verify.mjs');
+  const good = blob('process.exit(0)'),
+    bad = blob('process.exit(1)');
+  const session = {
+    base: [['check.js', good]],
+    events: [
+      { type: 'note' },
+      edit('a', null, good, 1),
+      edit('check.js', good, bad, 2),
+      edit('check.js', bad, good, 3),
+    ],
+  };
+  const checks = verify(session, [process.execPath, 'check.js']);
+  assert.deepEqual(
+    checks.map((c) => c.exit),
+    [0, 0, 1],
+  );
+  assert.deepEqual(checks[2].files, ['check.js']);
+  assert.equal(verify(session, [process.execPath, 'check.js'], { from: 3 }).length, 1);
+  assert.throws(() => verify(session, []));
+  assert.throws(() => verify(session, ['noop'], { to: 45 }));
+});
+test('locale coverage, fallback and language selection', async () => {
+  const { languages, translate, detect, messages } = await import('../public/locales.js');
+  const app = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  for (const [, key] of app.matchAll(/\bt\(\s*'([^']+)'/g)) {
+    assert.ok(Object.hasOwn(messages, key), key);
+    for (const lang of Object.keys(languages)) {
+      if (lang !== 'en') assert.ok(messages[key][lang], key + lang);
+      assert.ok(translate(lang, key));
+    }
+  }
+  assert.equal(detect('es-MX'), 'es');
+  assert.equal(detect('ja-JP'), 'ja');
+  assert.equal(detect('zh-CN'), 'zh');
+  assert.equal(detect('fr-FR'), 'en');
+});
+test('unknown test counts are distinct from zero and damaged sessions do not block browsing', () => {
+  assert.equal(analyze([command('npm test', 'setup failed', 1, 3)]).passed, undefined);
+  assert.equal(analyze([command('pytest', '0 passed, 2 failed', 1, 3)]).passed, 0);
+  fs.writeFileSync(path.join(process.env.AGENT_REPLAY_HOME, 'sessions', '0'.repeat(36) + '.json'), '{');
+  assert.ok(list().every((item) => item.id !== '0'.repeat(36)));
+});
+test('CLI propagates missing commands and keeps an inspectable session', () => {
+  const cwd = project();
+  const run = spawnSync(
+    process.execPath,
+    [cli, 'record', '--title', 'missing', '--', './missing-command'],
+    { cwd, encoding: 'utf8' },
+  );
+  assert.equal(run.status, 127);
+  const session = read(list().find((item) => item.title === 'missing').id);
+  assert.equal(session.events.at(-1).type, 'error');
+  assert.match(session.events.at(-1).output, /ENOENT/);
+});

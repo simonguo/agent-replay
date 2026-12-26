@@ -1,6 +1,6 @@
 {
   "name": "@simonguo/agent-replay",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A local timeline and snapshot recorder for AI coding sessions",
   "type": "module",
   "bin": {

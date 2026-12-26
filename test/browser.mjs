@@ -1,0 +1,117 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { once } from 'node:events';
+import { execFileSync, spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+});
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'replay-browser-'));
+process.env.AGENT_REPLAY_HOME = path.join(scratch, 'app');
+const { serve } = await import('../lib/server.mjs');
+const server = serve(0);
+await once(server, 'listening');
+const local = 'http://127.0.0.1:' + server.address().port + '/';
+const errors = [];
+try {
+  for (const [locale, width] of [
+    ['en-US', 1366],
+    ['es-MX', 1024],
+    ['ja-JP', 375],
+    ['zh-CN', 320],
+  ]) {
+    const page = await browser.newPage({
+      locale,
+      viewport: { width, height: 900 },
+      colorScheme: 'light',
+    });
+    page.setDefaultTimeout(7000);
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(process.env.DEMO_URL || local);
+    const click = (selector) => page.locator(selector).first().click();
+    const text = (selector) => page.locator(selector).innerText();
+    await page.waitForSelector('.line.plus');
+    assert.equal(await page.locator('html').getAttribute('lang'), locale.split('-')[0]);
+    assert.equal(await text('#elapsed'), '09:42');
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    await click('#theme');
+    assert.equal(await page.locator('html').getAttribute('class'), 'night');
+    await click('#filter');
+    await click('[data-filter=error]');
+    assert.equal(await text('#count'), '2');
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await text('#elapsed'), '07:35');
+    assert.equal(await text('#count'), '2');
+    await click('#content [data-go="11"]');
+    assert.equal(await text('#count'), '25');
+    await click('[data-view=code]');
+    await page.waitForSelector('.code');
+    assert.match(await text('#content'), /calculateTotal/);
+    await click('#expand');
+    await page.keyboard.press('Escape');
+    await click('#search');
+    await page.fill('#query', 'rounding.test.ts');
+    assert.ok(Number(await text('#count')) < 25);
+    await click('#search');
+    await click('[data-stat=errors]');
+    await click('dialog [data-go="9"]');
+    await click('#language');
+    await click('[data-lang=ja]');
+    await page.waitForSelector('html[lang=ja] .event.active');
+    assert.equal(await text('#elapsed'), '07:35');
+    await page.goto((process.env.DEMO_URL || local) + '#demo/12');
+    await page.waitForSelector('.line.plus');
+    await click('#restore');
+    if (process.env.DEMO_URL) {
+      const download = page.waitForEvent('download');
+      await click('dialog a[download]');
+      assert.equal((await download).suggestedFilename(), 'step-12.zip');
+    } else {
+      await click('#confirm');
+      await page.waitForSelector('dialog [data-copy]');
+      const dir = await page.locator('dialog [data-copy]').getAttribute('data-copy');
+      assert.match(fs.readFileSync(path.join(dir, 'src/lib/checkout.ts'), 'utf8'), /taxableAmount/);
+    }
+    await click('#close');
+    await page.selectOption('#speed', '60');
+    await click('#play');
+    await page.waitForFunction(() => document.querySelector('#elapsed').textContent !== '09:42');
+    await click('#play');
+    console.log(locale, width, 'OK');
+    await page.close();
+  }
+  const project = path.join(scratch, 'repo');
+  fs.mkdirSync(project);
+  execFileSync('git', ['init', '-q'], { cwd: project });
+  const cli = fileURLToPath(new URL('../bin/agent-replay.mjs', import.meta.url));
+  const child = spawn(
+    process.execPath,
+    [
+      cli,
+      'record',
+      '--',
+      process.execPath,
+      '-e',
+      "require('fs').writeFileSync('file.js','const name = 1');setTimeout(()=>console.log('live finished'),2600)",
+    ],
+    { cwd: project },
+  );
+  await once(child.stderr, 'data');
+  const page = await browser.newPage();
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(local);
+  await page.waitForSelector('#badge:visible', { timeout: 3000 });
+  await page.waitForSelector('#badge', { state: 'hidden', timeout: 10000 });
+  assert.match(await page.locator('#content').innerText(), /live finished/);
+  assert.equal(await page.locator('#count').innerText(), '3');
+  assert.deepEqual(errors, []);
+  console.log('Live recording OK');
+} finally {
+  server.close();
+  await browser.close();
+  fs.rmSync(scratch, { recursive: true, force: true });
+}

@@ -15,7 +15,8 @@ export function analyze(events) {
   events.forEach((e, i) => {
     if (e.type === 'edit') {
       lastEdit = i;
-      files.set(e.name, [...(files.get(e.name) || []), i]);
+      if (!files.has(e.name)) files.set(e.name, []);
+      files.get(e.name).push(i);
       added += e.added;
       removed += e.removed;
     }
@@ -31,7 +32,7 @@ export function analyze(events) {
     if (e.exit || e.type === 'error') errors.push(i);
     if (e.type === 'test') {
       tests.push(i);
-      passed = e.passed || (e.exit ? 0 : undefined);
+      passed = (e.hasCounts ?? !!(e.passed || e.failed)) ? e.passed : undefined;
     }
     if (e.type === 'usage') {
       tokens.push(i);
@@ -46,7 +47,7 @@ export function candidates(events, index) {
     result = [];
   for (let i = index - 1; i >= 0; i--) {
     const event = events[i];
-    if (event.type === 'test' && !event.exit && (!error.cmd || event.cmd === error.cmd)) break;
+    if (error.cmd && event.cmd === error.cmd && !event.exit) break;
     if (event.type === 'edit')
       result.push({ index: i, match: (error.output || '').includes(event.name) });
   }

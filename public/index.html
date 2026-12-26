@@ -4,21 +4,32 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Agent Replay</title>
-    <link rel="icon" href="/logo.svg" />
-    <link rel="stylesheet" href="/style.css" />
-    <script type="module" src="/app.js"></script>
+    <link rel="icon" href="./logo.svg" />
+    <link rel="stylesheet" href="./style.css" />
+    <script type="module" src="./app.js"></script>
   </head>
   <body>
     <nav>
       <div class="wrap row">
-        <div class="brand row"><img src="/logo.svg" width="32" height="32" alt="" />Agent Replay</div>
+        <div class="brand row"><img src="./logo.svg" width="32" height="32" alt="" />Agent Replay</div>
         <span class="divider"></span>
         <button id="sessions"></button>
         <div class="grow"></div>
+        <button id="share" class="icon"></button>
+        <button id="theme" class="icon"></button>
         <button id="language" class="icon"></button>
         <button id="keys" class="icon"></button>
         <span class="divider"></span>
         <button id="new" class="button"></button>
+        <a
+          id="github"
+          class="button dark"
+          href="https://github.com/simonguo/agent-replay"
+          target="_blank"
+          rel="noopener"
+          hidden
+          >GitHub ↗</a
+        >
       </div>
     </nav>
     <main class="wrap">
@@ -71,9 +82,9 @@
         </section>
       </div>
     </main>
-    <dialog>
+    <dialog aria-labelledby="modal-title">
       <div class="row">
-        <h2 class="grow"></h2>
+        <h2 class="grow" id="modal-title"></h2>
         <button class="icon" id="close"></button>
       </div>
       <div id="dialogContent"></div>

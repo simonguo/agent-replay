@@ -2,25 +2,37 @@ import icons from './icons.js';
 import { analyze, candidates } from './model.js';
 
 const $ = (s) => document.querySelector(s);
-const zh = localStorage.lang ? localStorage.lang === 'zh' : navigator.language.startsWith('zh');
-const t = (en, cn) => (zh ? cn : en);
-document.documentElement.lang = zh ? 'zh-CN' : 'en';
+import { languages, translate, detect } from './locales.js';
+const hosted = document.documentElement.hasAttribute('data-demo');
+const lang = detect(localStorage.getItem('ar.lang') || localStorage.lang || navigator.language);
+const t = (key) => translate(lang, key);
+document.documentElement.lang = lang;
+const sample = hosted ? await fetch('./sample.json').then((r) => r.json()) : null;
+const github = 'https://github.com/simonguo/agent-replay';
+const prefs = hosted ? 'ar.demo.' : 'ar.local.';
+const toast = (msg) => {
+  const el = $('#toast');
+  el.textContent = msg;
+  el.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => (el.hidden = true), 2200);
+};
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';');
 const icon = (name, size = 17) =>
   `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${icons[name]}</svg>`;
 const colored = (name, color) => `<span style="color:var(--${color})">${icon(name)}</span>`;
-const format = (n) => n.toLocaleString('en-US');
+const format = (n) => n.toLocaleString(lang);
 const time = (n) =>
   session?.duration < 10
     ? n.toFixed(2) + 's'
     : [Math.floor(n / 60), Math.floor(n % 60)].map((x) => String(x).padStart(2, '0')).join(':');
 const types = {
-  edit: ['file-pen-line', t('File edits', '文件修改')],
-  command: ['terminal', t('Commands', '命令')],
-  test: ['circle-check-big', t('Tests', '测试')],
-  error: ['circle-x', t('Errors', '错误')],
-  note: ['message-square-text', t('Messages', '消息')],
-  usage: ['coins', t('Tokens', '用量')],
+  edit: ['file-pen-line', t('File edits')],
+  command: ['terminal', t('Commands')],
+  test: ['circle-check-big', t('Tests')],
+  error: ['circle-x', t('Errors')],
+  note: ['message-square-text', t('Messages')],
+  usage: ['coins', t('Tokens')],
 };
 let session,
   events,
@@ -45,6 +57,12 @@ function button(selector, name, label, fn, show = false) {
   b.onclick = fn;
 }
 async function api(url, method = 'GET') {
+  if (hosted) {
+    if (!url) return { items: [sample.session] };
+    if (url === '/demo') return sample.session;
+    if (url.startsWith('/demo/detail/')) return sample.details[url.split('/').pop()];
+    throw Error('Unavailable in demo');
+  }
   const response = await fetch('/api/sessions' + url, {
     method,
     headers: method === 'POST' ? { 'X-Replay-Token': token } : {},
@@ -59,9 +77,10 @@ function modal(title, content) {
   $('h2').textContent = title;
   $('#dialogContent').innerHTML = content;
   dialog.showModal();
+  dialog.scrollTop = 0;
 }
 function failure(error) {
-  modal(t('Could not complete action', '操作失败'), esc(error.message));
+  modal(t('Could not complete action'), esc(error.message));
 }
 window.addEventListener('unhandledrejection', (e) => failure(e.reason));
 function popup(anchor, html) {
@@ -78,19 +97,50 @@ document.addEventListener('pointerdown', (e) => {
   if (!menu.contains(e.target)) menu.hidden = true;
 });
 window.addEventListener('resize', () => (menu.hidden = true));
-button('#close', 'x', t('Close', '关闭'), () => dialog.close());
-button('#language', 'languages', t('简体中文', 'English'), () => {
-  localStorage.lang = zh ? 'en' : 'zh';
-  location.reload();
+button('#close', 'x', t('Close'), () => dialog.close());
+button('#language', 'languages', t('Language'), () => {
+  popup(
+    $('#language'),
+    Object.entries(languages)
+      .map(
+        ([code, name]) =>
+          `<button lang="${code}" data-lang="${code}"><span class="grow">${name}</span>${lang === code ? icon('check') : ''}</button>`,
+      )
+      .join(''),
+  );
 });
-button('#keys', 'keyboard', t('Keyboard shortcuts', '快捷键'), () =>
+function setTheme(dark) {
+  document.documentElement.classList.toggle('night', dark);
+  button('#theme', dark ? 'sun' : 'moon', dark ? t('Light mode') : t('Dark mode'), () => {
+    localStorage.setItem('ar.theme', dark ? 'light' : 'dark');
+    setTheme(!dark);
+    draw();
+  });
+}
+setTheme(
+  localStorage.getItem('ar.theme')
+    ? localStorage.getItem('ar.theme') === 'dark'
+    : matchMedia('(prefers-color-scheme: dark)').matches,
+);
+button('#share', 'arrow-up-right', t('Copy link to step'), async () => {
+  const link = new URL(location.href);
+  link.hash = session.id + '/' + (index + 1);
+  try {
+    await navigator.clipboard.writeText(link.href);
+    toast(hosted ? t('Link copied') : t('Local link copied. It opens on this machine only.'));
+  } catch {
+    modal(t('Copy link to step'), '<pre>' + esc(link.href) + '</pre>');
+  }
+});
+$('#github').hidden = !hosted;
+button('#keys', 'keyboard', t('Keyboard shortcuts'), () =>
   modal(
-    t('Keyboard shortcuts', '快捷键'),
+    t('Keyboard shortcuts'),
     [
-      ['Space', t('Play or pause', '播放或暂停')],
-      ['← / →', t('Previous / next event', '上一条 / 下一条')],
-      ['/', t('Search events', '搜索事件')],
-      ['Esc', t('Close dialog or full view', '退出弹窗或全屏')],
+      ['Space', t('Play or pause')],
+      ['← / →', t('Previous / next event')],
+      ['/', t('Search events')],
+      ['Esc', t('Close dialog or full view')],
     ]
       .map(([key, label]) => `<div class="item"><span>${label}</span><kbd>${key}</kbd></div>`)
       .join(''),
@@ -99,15 +149,19 @@ button('#keys', 'keyboard', t('Keyboard shortcuts', '快捷键'), () =>
 button(
   '#sessions',
   'layers',
-  t('Sessions', '录制记录'),
+  hosted ? t('Highlights') : t('Sessions'),
   async () => {
+    if (hosted) {
+      popup($('#sessions'), [5, 11, 12, 22].map((i) => link(i)).join(''));
+      return;
+    }
     const { items } = await api('');
     popup(
       $('#sessions'),
       items
         .map(
           (item) =>
-            `<button data-session="${item.id}"><span class="grow truncate">${esc(item.title)}<small>${esc(item.project)} · ${item.id === 'demo' ? 'Demo' : new Date(item.started).toLocaleString()}</small></span>${item.id === session.id ? icon('check') : ''}</button>`,
+            `<button data-session="${item.id}"><span class="grow truncate">${esc(item.title)}<small>${esc(item.project)} · ${item.id === 'demo' ? t('Demo') : new Date(item.started).toLocaleString(lang)}</small></span>${item.id === session.id ? icon('check') : ''}</button>`,
         )
         .join(''),
     );
@@ -118,8 +172,16 @@ $('#sessions').innerHTML += icon('chevron-down', 14);
 button(
   '#new',
   'plus',
-  t('New recording', '新建录制'),
+  hosted ? t('Try locally') : t('New recording'),
   () => {
+    if (hosted) {
+      const install = 'git clone ' + github + '.git && cd agent-replay && npm start';
+      modal(
+        t('Try locally'),
+        `<p>${t('This demo only contains sample data. Install Node.js 22+ and Git, then run the following command.')}</p><pre>${install}</pre><button class="button" data-copy="${install}">${icon('copy')} ${t('Copy command')}</button><h3>${t('Record a project')}</h3><p>${t('Open the local viewer at 127.0.0.1:4317 and select New recording.')}</p>`,
+      );
+      return;
+    }
     const quote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
     const prefix =
       (initial.storage ? 'AGENT_REPLAY_HOME=' + quote(initial.storage) + ' ' : '') +
@@ -131,36 +193,39 @@ button(
       'agent-replay record -- npm test',
     ].map((cmd) => cmd.replace('agent-replay', () => prefix));
     modal(
-      t('New recording', '新建录制'),
-      `<p>${t('Run one of these commands in your Git project on this machine. Replace the example task with your own.', '在本机 Git 项目中运行以下任意命令。请将示例任务换成实际需求。')}</p>` +
+      t('New recording'),
+      `<p>${t('Run one of these commands in your Git project on this machine. Replace the example task with your own.')}</p>` +
         commands
           .map(
             (cmd, i) =>
-              `<h3>${['Codex', 'Claude Code', 'Shell'][i]}</h3><pre>${esc(cmd)}</pre><button class="button" data-copy="${esc(cmd)}">${icon('copy', 14)} ${t('Copy command', '复制命令')}</button>`,
+              `<h3>${['Codex', 'Claude Code', 'Shell'][i]}</h3><pre>${esc(cmd)}</pre><button class="button" data-copy="${esc(cmd)}">${icon('copy', 14)} ${t('Copy command')}</button>`,
           )
           .join('') +
-        `<h3>${t('When it finishes', '录制结束后')}</h3><p>${t('Open Sessions to load the recording. Source files and command output are stored locally. Review sensitive data before sharing.', '打开录制记录即可回放。源码与命令输出保存在本机，分享前请检查敏感信息。')}</p>`,
+        `<h3>${t('When it finishes')}</h3><p>${t('Open Sessions to load the recording. Source files and command output are stored locally. Review sensitive data before sharing.')}</p>`,
     );
   },
   true,
 );
-button('#prev', 'skip-back', t('Previous event', '上一步'), () => step(-1));
-button('#next', 'skip-forward', t('Next event', '下一步'), () => step(1));
-button('#search', 'search', t('Search events', '搜索事件'), () => {
+button('#prev', 'skip-back', t('Previous event'), () => step(-1));
+button('#next', 'skip-forward', t('Next event'), () => step(1));
+button('#search', 'search', t('Search events'), () => {
   $('#searchRow').hidden = !$('#searchRow').hidden;
   $('#query').value = '';
   feed();
   if (!$('#searchRow').hidden) $('#query').focus();
 });
-$('#query').placeholder = t('Search files, commands, output…', '搜索文件、命令、输出…');
-$('#query').oninput = feed;
-button('#filter', 'list-filter', t('Filter events', '筛选事件'), () => {
+$('#query').placeholder = t('Search files, commands, output…');
+$('#query').oninput = () => {
+  pause();
+  feed();
+};
+button('#filter', 'list-filter', t('Filter events'), () => {
   popup(
     $('#filter'),
     ['', ...Object.keys(types)]
       .map(
         (k) =>
-          `<button data-filter="${k}"><span class="grow">${types[k]?.[1] || t('All events', '全部事件')}</span>${k === filter ? icon('check') : ''}</button>`,
+          `<button data-filter="${k}"><span class="grow">${types[k]?.[1] || t('All events')}</span>${k === filter ? icon('check') : ''}</button>`,
       )
       .join(''),
   );
@@ -168,33 +233,57 @@ button('#filter', 'list-filter', t('Filter events', '筛选事件'), () => {
 $('#speed').innerHTML = [0.5, 1, 1.5, 2, 5, 10, 30, 60]
   .map((n) => `<option value="${n}" ${n === 1 ? 'selected' : ''}>${n}×</option>`)
   .join('');
-$('#speed').setAttribute('aria-label', t('Playback speed', '播放速度'));
+$('#speed').value = localStorage.getItem(prefs + 'speed') || '1';
+$('#speed').onchange = () => localStorage.setItem(prefs + 'speed', $('#speed').value);
+$('#speed').setAttribute('aria-label', t('Playback speed'));
 $('.speed').insertAdjacentHTML('beforeend', icon('chevron-down', 13));
 $('#legend').innerHTML = ['edit', 'command', 'test', 'error']
   .map((k) => `<span><i style="background:var(--${k})"></i>${types[k][1]}</span>`)
   .join('');
-scrub.setAttribute('aria-label', t('Session timeline', '录制时间轴'));
+scrub.setAttribute('aria-label', t('Session timeline'));
 
-async function load(id) {
-  pause();
-  session = await api('/' + id);
-  localStorage.sessionId = id;
+let loadId = 0,
+  refreshTimer,
+  visible = [];
+async function load(id, wanted, refresh = false) {
+  const serial = ++loadId;
+  clearTimeout(refreshTimer);
+  if (!refresh) pause();
+  let next;
+  try {
+    next = await api('/' + id);
+  } catch (error) {
+    if (refresh && serial === loadId) {
+      refreshTimer = setTimeout(() => load(id, null, true), 4000);
+      return;
+    }
+    throw error;
+  }
+  if (serial !== loadId) return;
+  if (next.running) refreshTimer = setTimeout(() => load(id, null, true), 2000);
+  if (refresh && next.running && next.events.length === events.length) return;
+  const follow = refresh && index === events.length - 1 && !dialog.open && !filter && !$('#query').value;
+  const previous = index;
+  session = next;
+  localStorage.setItem(prefs + 'session', id);
   events = session.events;
   stats = analyze(events);
-  index = -1;
-  filter = '';
-  $('#filter').classList.remove('active');
-  $('#query').value = '';
-  $('#title').textContent = session.title;
+  if (!refresh) {
+    index = -1;
+    filter = '';
+    $('#filter').classList.remove('active');
+    $('#query').value = '';
+  }
+  $('#title').textContent = id === 'demo' ? t('Fix checkout rounding errors') : session.title;
   $('#badge').hidden = id !== 'demo' && !session.running;
-  $('#badge').textContent = id === 'demo' ? t('Demo', '示例') : t('Recording', '录制中');
+  $('#badge').textContent = id === 'demo' ? t('Demo') : t('Recording');
   $('#meta').innerHTML = [
     ['folder', session.project],
     ['git-branch', session.branch],
     ['bot', session.agent],
     [
       'calendar-days',
-      new Date(session.started).toLocaleString(zh ? 'zh-CN' : 'en-US', {
+      new Date(session.started).toLocaleString(lang, {
         month: 'short',
         day: 'numeric',
         year: 'numeric',
@@ -209,17 +298,17 @@ async function load(id) {
   $('#duration').textContent = time(session.duration);
   scrub.setAttribute('aria-valuemax', session.duration);
   const metrics = [
-    ['files', 'files', 'edit', stats.files.size, t('files changed', '个文件')],
-    ['commands', 'terminal', 'command', stats.commands.length, t('commands', '条命令')],
-    ['errors', 'circle-x', 'error', stats.errors.length, t('errors', '个错误')],
+    ['files', 'files', 'edit', stats.files.size, t('files changed')],
+    ['commands', 'terminal', 'command', stats.commands.length, t('commands')],
+    ['errors', 'circle-x', 'error', stats.errors.length, t('errors')],
     [
       'tests',
       'circle-check-big',
       'test',
       stats.passed ?? stats.tests.length,
-      stats.passed == null ? t('test runs', '次测试') : t('tests passed', '项测试通过'),
+      stats.passed == null ? t('test runs') : t('tests passed'),
     ],
-    ['repeats', 'repeat-2', 'orange', stats.repeats.length, t('repeats', '次重复')],
+    ['repeats', 'repeat-2', 'orange', stats.repeats.length, t('repeats')],
     [
       'tokens',
       'coins',
@@ -235,7 +324,20 @@ async function load(id) {
     )
     .join('<span class="divider"></span>');
   draw();
-  select(id === 'demo' ? events.findIndex((e) => e.name === 'src/lib/checkout.ts') : 0);
+  feed();
+  const start =
+    Number.isInteger(wanted) && events[wanted]
+      ? wanted
+      : session.running
+        ? events.length - 1
+        : id === 'demo'
+          ? events.findIndex((e) => e.name === 'src/lib/checkout.ts')
+          : 0;
+  if (refresh && !follow) {
+    select(previous, position);
+    return;
+  }
+  select(follow ? events.length - 1 : start);
 }
 
 function kind(e) {
@@ -243,26 +345,23 @@ function kind(e) {
 }
 function label(e) {
   if (e.type === 'edit')
-    return !e.after
-      ? t('Deleted file', '删除文件')
-      : !e.before
-        ? t('Created file', '新建文件')
-        : t('Edited file', '修改文件');
-  if (e.type === 'test') return e.exit ? t('Tests failed', '测试失败') : t('Tests passed', '测试通过');
-  if (e.cmd) return e.exit ? t('Command failed', '命令失败') : t('Ran command', '执行命令');
-  if (e.start) return t('Session started', '开始录制');
+    return !e.after ? t('Deleted file') : !e.before ? t('Created file') : t('Edited file');
+  if (e.type === 'test') return e.exit ? t('Tests failed') : t('Tests passed');
+  if (e.cmd) return e.exit ? t('Command failed') : t('Ran command');
+  if (e.start) return t('Session started');
   return {
-    note: t('Agent message', '助手消息'),
-    usage: t('Token usage', 'Token 用量'),
-    error: t('Agent error', '助手错误'),
+    note: t('Agent message'),
+    usage: t('Token usage'),
+    error: t('Agent error'),
   }[e.type];
 }
 function subtitle(e) {
+  if (e.start && session.id !== 'demo') return t('Recording started');
   return e.type === 'usage' ? format(e.input + e.output) + ' tokens' : e.cmd || e.name || e.output;
 }
 function feed() {
   const q = $('#query').value.toLowerCase();
-  let count = 0;
+  visible = [];
   $('#feed').innerHTML =
     events
       .map((e, i) => {
@@ -272,13 +371,15 @@ function feed() {
         )
           return '';
         if (q && ![label(e), subtitle(e), e.output].join(' ').toLowerCase().includes(q)) return '';
-        count++;
+        visible.push(i);
         const k = kind(e);
-        return `<button data-go="${i}" class="event ${index === i ? 'active' : ''}" aria-current="${index === i}"><span class="chip" style="--c:var(--${k})">${icon(types[k][0], 18)}</span><span class="grow"><b>${label(e)}</b><small>${esc(subtitle(e))}</small></span><time>${time(e.at)}</time></button>`;
+        return `<button data-go="${i}" class="event ${index === i ? 'active' : ''}" aria-current="${index === i}"><span class="chip" style="--c:var(--${k})">${icon(types[k][0], 18)}</span><span class="grow"><b>${label(e)}</b><small>${esc(subtitle(e).slice(0, 300))}</small></span><time>${time(e.at)}</time></button>`;
       })
-      .join('') || `<div class="info muted">${t('No matching events', '无匹配事件')}</div>`;
-  $('#eventsTitle').textContent = filter ? types[filter][1] : t('Events', '事件');
-  $('#count').textContent = count;
+      .join('') || `<div class="info muted">${t('No matching events')}</div>`;
+  $('#eventsTitle').textContent = filter ? types[filter][1] : t('Events');
+  $('#count').textContent = visible.length;
+  updateSteps();
+  if (visible.length && index >= 0 && !visible.includes(index) && !playing) select(visible[0]);
 }
 function select(i, at = events[i]?.at) {
   position = at;
@@ -288,10 +389,16 @@ function select(i, at = events[i]?.at) {
   scrub.setAttribute('aria-valuenow', position);
   scrub.setAttribute('aria-valuetext', time(position));
   if (index === i) return;
+  const old = $('.event.active');
+  old?.classList.remove('active');
+  old?.setAttribute('aria-current', 'false');
   index = i;
-  $('#prev').disabled = !i;
-  $('#next').disabled = i === events.length - 1;
-  feed();
+  updateSteps();
+  const next = $('#feed [data-go="' + i + '"]');
+  next?.classList.add('active');
+  next?.setAttribute('aria-current', 'true');
+  if (old === document.activeElement) next?.focus({ preventScroll: true });
+  sessionStorage.setItem(prefs + session.id, String(i));
   const active = $('.event.active');
   if (active) {
     const el = $('#feed');
@@ -311,15 +418,21 @@ function seek(at) {
     at,
   );
 }
+function updateSteps() {
+  $('#prev').disabled = !visible.length || index <= visible[0];
+  $('#next').disabled = !visible.length || index >= visible.at(-1);
+}
 function step(n) {
   pause();
-  const target = Math.min(events.length - 1, Math.max(0, index + n));
-  if (!$('#feed [data-go="' + target + '"]')) {
-    filter = '';
-    $('#query').value = '';
-    $('#filter').classList.remove('active');
-  }
-  select(target);
+  const target = n < 0 ? visible.findLast((i) => i < index) : visible.find((i) => i > index);
+  if (target != null) select(target);
+}
+function clearFilters() {
+  if (!filter && !$('#query').value) return;
+  filter = '';
+  $('#query').value = '';
+  $('#filter').classList.remove('active');
+  feed();
 }
 function tick(now) {
   if (!playing) return;
@@ -331,13 +444,14 @@ function tick(now) {
 function pause() {
   playing = false;
   cancelAnimationFrame(frame);
-  button('#play', 'play', t('Play', '播放'), play);
+  button('#play', 'play', t('Play'), play);
 }
 function play() {
+  clearFilters();
   if (position >= session.duration) select(0);
   playing = true;
   last = performance.now();
-  button('#play', 'pause', t('Pause', '暂停'), pause);
+  button('#play', 'pause', t('Pause'), pause);
   frame = requestAnimationFrame(tick);
 }
 function draw() {
@@ -398,13 +512,24 @@ function cursor(e) {
 }
 scrub.onpointerdown = (e) => {
   pause();
+  clearFilters();
   scrub.setPointerCapture(e.pointerId);
   seek(cursor(e) * session.duration);
 };
 scrub.onpointermove = (e) => {
   const ratio = cursor(e);
   $('#hover').style.cssText = 'display:block;left:' + ratio * 100 + '%';
-  $('#hover').textContent = time(ratio * session.duration);
+  const at = ratio * session.duration;
+  const nearest = events.findLast((e) => e.at <= at);
+  $('#hover').textContent = time(at) + (nearest ? ' · ' + label(nearest) : '');
+  $('#hover').style.left =
+    Math.max(
+      0,
+      Math.min(
+        scrub.clientWidth - $('#hover').offsetWidth,
+        ratio * scrub.clientWidth - $('#hover').offsetWidth / 2,
+      ),
+    ) + 'px';
   if (scrub.hasPointerCapture(e.pointerId)) seek(ratio * session.duration);
 };
 scrub.onpointerleave = () => ($('#hover').style.display = 'none');
@@ -460,11 +585,20 @@ function link(i, desc = '') {
 }
 function suspects(i) {
   const items = candidates(events, i);
+  const next = events.findIndex((e, n) => n > i && e.cmd && e.cmd === events[i].cmd && !e.exit);
+  const changes =
+    next < 0
+      ? ''
+      : events
+          .slice(i + 1, next)
+          .map((e, j) => (e.type === 'edit' ? link(i + 1 + j) : ''))
+          .join('');
+  const recovery = next < 0 ? '' : `<h3>${t('Next successful run')}</h3>${changes}${link(next)}`;
   return (
-    `<h3>${t('Possible causes', '可能相关的修改')}</h3><p>${t('Edits since the last successful run of this test command, or since recording began. A path in the output is a clue, not proof.', '列出同一测试命令上次通过后或录制开始后的改动。输出中出现的路径仅作为线索，不能证明因果。')}</p>` +
-    (items
-      .map(({ index, match }) => link(index, match ? t('· Path in output', '· 输出中出现此路径') : ''))
-      .join('') || `<p>${t('No earlier edits found in this interval.', '此区间没有更早的修改。')}</p>`)
+    `<h3>${t('Possible causes')}</h3><p>${t('Edits since this command last succeeded or recording began. Paths in the output are clues, not proof.')}</p>` +
+    (items.map(({ index, match }) => link(index, match ? t('· Path in output') : '')).join('') ||
+      `<p>${t('No earlier edits found in this interval.')}</p>`) +
+    recovery
   );
 }
 async function detail() {
@@ -476,18 +610,13 @@ async function detail() {
   const mode = view === 'diff';
   $('#detailHead').innerHTML =
     (isEdit
-      ? `<div class="row filename" title="${esc(e.name)}">${e.name.endsWith('.ts') ? '<span class="ts">TS</span>' : colored('file-pen-line', 'edit')}<span class="truncate">${esc(e.name)}</span></div><span class="delta"><span class="add">+${e.added}</span> <span class="del">−${e.removed}</span></span><div class="grow"></div><div class="toggle"><button data-view="diff" class="${mode ? 'on' : ''}">${t('Diff', '差异')}</button><button data-view="code" class="${mode ? '' : 'on'}">${t('Code', '源码')}</button></div>`
+      ? `<div class="row filename" title="${esc(e.name)}">${e.name.endsWith('.ts') ? '<span class="ts">TS</span>' : colored('file-pen-line', 'edit')}<span class="truncate">${esc(e.name)}</span></div><span class="delta"><span class="add">+${e.added}</span> <span class="del">−${e.removed}</span></span><div class="grow"></div><div class="toggle"><button data-view="diff" class="${mode ? 'on' : ''}">${t('Diff')}</button><button data-view="code" class="${mode ? '' : 'on'}">${t('Code')}</button></div>`
       : `${colored(types[kind(e)][0], kind(e))}<strong class="grow">${label(e)}</strong><small class="muted">${time(e.at)}</small>`) +
     '<button id="expand" class="icon"></button>';
-  button(
-    '#expand',
-    full ? 'minimize-2' : 'maximize-2',
-    full ? t('Exit full view', '退出全屏') : t('Expand', '展开'),
-    () => {
-      $('.detail').classList.toggle('full');
-      detail();
-    },
-  );
+  button('#expand', full ? 'minimize-2' : 'maximize-2', full ? t('Exit full view') : t('Expand'), () => {
+    $('.detail').classList.toggle('full');
+    detail();
+  });
   const content = $('#content');
   content.scrollTo(0, 0);
   if (isEdit) {
@@ -495,39 +624,38 @@ async function detail() {
     const data = await api('/' + session.id + '/detail/' + i);
     if (serial !== request) return;
     content.innerHTML =
-      (!mode && !e.after
-        ? `<div class="hunk">${t('Deleted · previous contents', '已删除 · 删除前内容')}</div>`
-        : '') + codeHtml(mode ? data.patch : data.code, mode);
+      (!mode && !e.after ? `<div class="hunk">${t('Deleted · previous contents')}</div>` : '') +
+      codeHtml(mode ? data.patch : data.code, mode);
   } else {
     const result = e.cmd
-      ? `<div class="row">${colored(e.exit ? 'circle-x' : 'circle-check-big', e.exit ? 'error' : 'test')} &nbsp; Exit ${Number(e.exit)} ${e.duration != null ? ' · ' + e.duration.toFixed(2) + 's' : ''} ${e.type === 'test' && (e.passed || e.failed) ? ' · ' + e.passed + t(' passed · ', ' 通过 · ') + e.failed + t(' failed', ' 失败') : ''}</div><div class="cmd">$ ${esc(e.cmd)}</div>`
+      ? `<div class="row">${colored(e.exit ? 'circle-x' : 'circle-check-big', e.exit ? 'error' : 'test')} &nbsp; ${t('Exit')} ${Number(e.exit)} ${e.duration != null ? ' · ' + e.duration.toFixed(2) + 's' : ''} ${e.type === 'test' && (e.passed || e.failed) ? ' · ' + e.passed + t(' passed · ') + e.failed + t(' failed') : ''}</div><div class="cmd">$ ${esc(e.cmd)}</div>`
       : '';
-    content.innerHTML = `<div class="info">${result}${e.type === 'usage' ? usage(e) : '<pre>' + esc(e.output || t('No output', '无输出')) + '</pre>'}${kind(e) === 'error' ? suspects(i) : ''}</div>`;
+    content.innerHTML = `<div class="info">${result}${e.type === 'usage' ? usage(e) : '<pre>' + esc(e.start ? subtitle(e) : e.output || t('No output')) + '</pre>'}${kind(e) === 'error' ? suspects(i) : ''}</div>`;
   }
 }
 function usage(e) {
   return e
-    ? `<p>${t('Cumulative usage reported by the agent', '助手已报告的累计用量')}</p><pre>${t('Input', '输入')}    ${format(e.input)}\n${t('Output', '输出')}   ${format(e.output)}\n${t('Total', '合计')}    ${format(e.input + e.output)}</pre>`
-    : `<p>${t('This command did not report token usage.', '此命令没有报告 Token 用量。')}</p>`;
+    ? `<p>${t('Cumulative usage reported by the agent')}</p><pre>${t('Input')}    ${format(e.input)}\n${t('Output')}   ${format(e.output)}\n${t('Total')}    ${format(e.input + e.output)}</pre>`
+    : `<p>${t('This command did not report token usage.')}</p>`;
 }
 const names = {
-  files: t('Files changed', '文件修改'),
-  commands: t('Commands', '执行命令'),
-  errors: t('Errors', '错误'),
-  tests: t('Test runs', '测试记录'),
-  repeats: t('Repeated commands', '重复命令'),
-  tokens: t('Token usage', 'Token 用量'),
+  files: t('Files changed'),
+  commands: t('Commands'),
+  errors: t('Errors'),
+  tests: t('Test runs'),
+  repeats: t('Repeated commands'),
+  tokens: t('Token usage'),
 };
 function stat(key) {
   const indices = key === 'files' ? [...stats.files.values()].flat().sort((a, b) => a - b) : stats[key];
   let summary = '';
   if (key === 'tokens') summary = usage(stats.usage);
   if (key === 'files')
-    summary = `<p>+${stats.added} −${stats.removed} · ${t('Across all recorded edits', '累计修改行数')}</p>`;
+    summary = `<p>+${stats.added} −${stats.removed} · ${t('Across all recorded edits')}</p>`;
   if (key === 'repeats')
-    summary = `<p>${t('Exact command repeats after the first run. Some may be necessary checks.', '同一命令首次执行后的重复运行，可能包含必要验证。')}</p>`;
+    summary = `<p>${t('Exact command repeats after the first run. Some may be necessary checks.')}</p>`;
   if (key === 'tests')
-    summary = `<p>${t('The timeline summary uses the latest run. Counts come from test runner output.', '时间轴汇总使用最近一次测试的结果，计数来自测试输出。')}</p>`;
+    summary = `<p>${t('The timeline summary uses the latest run. Counts come from test runner output.')}</p>`;
   modal(
     names[key],
     summary +
@@ -535,32 +663,30 @@ function stat(key) {
         .map((i) => {
           const e = events[i];
           let desc =
-            key === 'repeats' && stats.unchanged.includes(i)
-              ? t(' · No intervening edits', ' · 期间没有代码改动')
-              : '';
+            key === 'repeats' && stats.unchanged.includes(i) ? t(' · No intervening edits') : '';
           if (e.type === 'test' && (e.passed || e.failed))
-            desc += ' · ' + e.passed + t(' passed', ' 通过') + ' · ' + e.failed + t(' failed', ' 失败');
+            desc += ' · ' + e.passed + t(' passed') + ' · ' + e.failed + t(' failed');
           if (e.duration != null) desc += ' · ' + e.duration.toFixed(1) + 's';
           return link(i, desc);
         })
         .join('') +
-      (!indices.length && !summary ? `<p>${t('No events', '没有记录')}</p>` : ''),
+      (!indices.length && !summary ? `<p>${t('No events')}</p>` : ''),
   );
 }
 button(
   '#insights',
   'chart-no-axes-combined',
-  t('Insights', '分析'),
+  t('Insights'),
   () => {
     const repeated = stats.repeats.map((i) => events[i]);
     const duration = repeated.reduce((n, e) => n + (e.duration || 0), 0);
     const lastError = stats.errors.at(-1);
     modal(
-      t('Session insights', '录制分析'),
-      `<h3>${names.repeats}</h3><p>${repeated.length} ${t('repeated runs', '次重复运行')}${duration ? ' · ' + duration.toFixed(1) + t('s measured', ' 秒已计时') : ''}. ${stats.unchanged.length + t(' repeats had no intervening file edits.', ' 次重复执行期间没有文件改动。')}</p><button class="item" data-stat="repeats"><span>${t('Review repeats', '查看重复运行')}</span>${icon('arrow-right')}</button>` +
+      t('Session insights'),
+      `<h3>${names.repeats}</h3><p>${repeated.length} ${t('repeated runs')}${duration ? ' · ' + duration.toFixed(1) + t('s measured') : ''}. ${stats.unchanged.length + t(' repeats had no intervening file edits.')}</p><button class="item" data-stat="repeats"><span>${t('Review repeats')}</span>${icon('arrow-right')}</button>` +
         (lastError != null
-          ? `<h3>${t('Most recent failure', '最近一次失败')}</h3>${link(lastError)}${suspects(lastError)}`
-          : `<p>${t('No failures recorded.', '没有失败记录。')}</p>`) +
+          ? `<h3>${t('Most recent failure')}</h3>${link(lastError)}${suspects(lastError)}`
+          : `<p>${t('No failures recorded.')}</p>`) +
         `<h3>${names.tokens}</h3>${usage(stats.usage)}`,
     );
   },
@@ -569,26 +695,35 @@ button(
 button(
   '#restore',
   'history',
-  t('Restore snapshot', '恢复快照'),
+  hosted ? t('Download snapshot') : t('Restore snapshot'),
   () => {
     const step = index,
       id = session.id;
+    if (hosted) {
+      modal(
+        t('Download snapshot'),
+        `<p>${t('Step')} ${step + 1} · ${time(events[step].at)}</p><pre>${esc(subtitle(events[step]))}</pre><a class="button dark" download href="./step-${step + 1}.zip">${t('Download demo files (.zip)')}</a>`,
+      );
+      return;
+    }
+    let end = step;
+    while (events[step].batch && events[end + 1]?.batch === events[step].batch) end++;
     const count = events
-      .slice(0, step + 1)
+      .slice(0, end + 1)
       .reduce(
         (n, e) => (e.type === 'edit' ? n + Number(!e.before) - Number(!e.after) : n),
         session.files,
       );
     modal(
-      t('Restore snapshot', '恢复快照'),
-      `<p>${esc(session.title)} · ${time(events[step].at)} · ${t('Step', '步骤')} ${step + 1}</p><h3>${count} ${t('files in a new directory', '个文件将写入新目录')}</h3><p>${t('Your working tree stays unchanged. Ignored untracked files, excluded paths, symlinks and files over 2 MiB are omitted.', '当前工作区保持不变。快照不包含被忽略的未跟踪文件、排除的路径、符号链接和超过 2 MiB 的文件。')}</p><pre>${esc(label(events[step]))} · ${esc(subtitle(events[step]))}</pre><button id="confirm" class="button dark">${icon('history')}${t('Restore to new directory', '恢复到新目录')}</button>`,
+      t('Restore snapshot'),
+      `<p>${esc($('#title').textContent)} · ${time(events[step].at)} · ${t('Step')} ${step + 1}</p><p>${session.skipped ? t('Excluded paths (peak)') + ' · ' + Number(session.skipped) : ''}</p><h3>${count} ${t('files in a new directory')}</h3><p>${t('Your working tree stays unchanged. Ignored untracked files, excluded paths, symlinks and files over 2 MiB are omitted.')}</p><pre>${esc(label(events[step]))} · ${esc(subtitle(events[step]))}</pre><button id="confirm" class="button dark">${icon('history')}${t('Restore to new directory')}</button>`,
     );
     $('#confirm').onclick = async () => {
       $('#confirm').disabled = true;
       const result = await api('/' + id + '/restore/' + step, 'POST');
       modal(
-        t('Snapshot restored', '快照已恢复'),
-        `<p>${result.count} ${t('files restored to', '个文件已恢复至')}</p><pre>${esc(result.dir)}</pre><button class="button" data-copy="${esc(result.dir)}">${icon('copy')}${t('Copy path', '复制路径')}</button>`,
+        t('Snapshot restored'),
+        `<p>${result.count} ${t('files restored to')}</p><pre>${esc(result.dir)}</pre><button class="button" data-copy="${esc(result.dir)}">${icon('copy')}${t('Copy path')}</button>`,
       );
     };
   },
@@ -598,18 +733,27 @@ document.addEventListener('click', async (e) => {
   const b = e.target.closest('button');
   if (!b) return;
   const d = b.dataset;
+  if (d.lang) {
+    localStorage.setItem('ar.lang', d.lang);
+    history.replaceState(null, '', location.pathname + location.search);
+    location.reload();
+    return;
+  }
+  if (menu.contains(b)) menu.hidden = true;
   if (d.session) {
     menu.hidden = true;
     await load(d.session);
   }
   if (d.filter != null) {
     menu.hidden = true;
+    pause();
     filter = d.filter;
     $('#filter').classList.toggle('active', !!filter);
     feed();
   }
   if (d.go != null) {
     pause();
+    if (!$('#feed [data-go="' + d.go + '"]')) clearFilters();
     if (dialog.open) {
       dialog.close();
       filter = '';
@@ -626,8 +770,13 @@ document.addEventListener('click', async (e) => {
     detail();
   }
   if (d.copy) {
-    await navigator.clipboard.writeText(d.copy);
-    b.innerHTML = icon('check') + t('Copied', '已复制');
+    try {
+      await navigator.clipboard.writeText(d.copy);
+    } catch {
+      modal(t('Copy command'), '<pre>' + esc(d.copy) + '</pre>');
+      return;
+    }
+    b.innerHTML = icon('check') + t('Copied');
   }
 });
 document.addEventListener('keydown', (e) => {
@@ -636,12 +785,18 @@ document.addEventListener('keydown', (e) => {
     menu.hidden = true;
     if ($('.detail.full')) $('#expand').click();
     else if (!$('#searchRow').hidden) $('#search').click();
+    else clearFilters();
     return;
   }
   if (['INPUT', 'SELECT'].includes(e.target.tagName)) return;
   if (e.key === ' ' && (!e.target.matches('button') || e.target.matches('.event,#prev,#next'))) {
     e.preventDefault();
     playing ? pause() : play();
+  }
+  if (e.key === 'Home' || e.key === 'End') {
+    e.preventDefault();
+    pause();
+    if (visible.length) select(e.key === 'Home' ? visible[0] : visible.at(-1));
   }
   if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
     e.preventDefault();
@@ -655,4 +810,16 @@ document.addEventListener('keydown', (e) => {
 });
 const initial = await api('');
 token = initial.token;
-await load(initial.items.find((item) => item.id === localStorage.sessionId)?.id || initial.items[0].id);
+async function navigate() {
+  const [id, step] = location.hash.slice(1).split('/');
+  const valid = initial.items.some((item) => item.id === id);
+  const selected = valid
+    ? id
+    : initial.items.find((item) => item.id === localStorage.getItem(prefs + 'session'))?.id ||
+      initial.items[0].id;
+  const remembered = sessionStorage.getItem(prefs + selected);
+  await load(selected, valid ? Number(step) - 1 : remembered === null ? undefined : Number(remembered));
+  if (valid) history.replaceState(null, '', location.pathname + location.search);
+}
+window.addEventListener('hashchange', navigate);
+await navigate();

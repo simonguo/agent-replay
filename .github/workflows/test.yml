@@ -16,3 +16,16 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: npm test
       - run: node --check public/app.js
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save --ignore-scripts playwright-core@1.56.1
+      - run: node test/browser.mjs
+      - run: |
+          node scripts/build-demo.mjs
+          python3 -m http.server 4322 --bind 127.0.0.1 --directory _site &
+          DEMO_URL=http://127.0.0.1:4322/ node test/browser.mjs

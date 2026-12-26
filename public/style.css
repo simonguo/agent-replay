@@ -1,6 +1,6 @@
 @font-face {
   font-family: Inter;
-  src: url(/inter.woff2);
+  src: url(./inter.woff2);
   font-weight: 100 900;
   font-display: swap;
 }
@@ -917,5 +917,259 @@ dialog::backdrop {
   .button {
     font-size: 12px;
     padding: 0 10px;
+  }
+}
+a.button {
+  text-decoration: none;
+  justify-content: center;
+  color: inherit;
+}
+a.dark {
+  color: white;
+}
+#hover {
+  white-space: nowrap;
+  transform: none;
+  z-index: 1;
+}
+#menu button {
+  max-width: 100%;
+}
+dialog pre {
+  max-height: 34vh;
+  overflow: auto;
+}
+dialog .item .truncate {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#stats button {
+  min-width: 0;
+}
+#github {
+  height: 36px;
+}
+:root.night {
+  color-scheme: dark;
+  --bg: #12141a;
+  --ink: #e8ebf1;
+  --muted: #a2aec2;
+  --line: #343943;
+  --edit: #72acff;
+  --command: #b499ff;
+  --test: #48d3a1;
+  --error: #ff7683;
+  --orange: #ff7739;
+  --panel: #1c2028;
+  --sub: #282d38;
+}
+.night #menu, .night :is(nav, .card, dialog, .button, input) {
+  background: var(--panel);
+  border-color: var(--line);
+}
+.night :is(.dark, .toggle button.on) {
+  background: #e8ebf1;
+  color: #151820;
+}
+.night :is(.toggle, select, #count, #badge, .tag, .hunk, pre) {
+  background: var(--sub);
+  color: #bfccdc;
+  border-color: var(--line);
+}
+.night
+  :is(
+    #meta,
+    #sessions,
+    .icon,
+    #legend,
+    #ticks,
+    .event small,
+    .event time,
+    #stats button,
+    .time,
+    .toggle button:not(.on)
+  ) {
+  color: #b0bacb;
+}
+.night :is(.code, #stats b, .time b, .controls .icon) {
+  color: var(--ink);
+}
+.night :is(#stats, .item, #searchRow) {
+  border-color: var(--line);
+}
+.night .chip {
+  background: color-mix(in srgb, var(--c) 15%, var(--panel));
+}
+.night .event:after {
+  background: var(--line);
+}
+.night .event.active {
+  background: #382924;
+}
+.night :is(.active.icon, .event.active time) {
+  color: var(--orange);
+}
+.night button:not(#play, .active):hover,
+.night a.button:hover {
+  background: #353b49;
+  color: white;
+}
+.night .line.plus {
+  background: #143b32;
+}
+.night .line.minus {
+  background: #48262e;
+}
+.night :is(.plus i, .plus em, .add) {
+  color: #66deab;
+}
+.night :is(.minus i, .minus em, .del) {
+  color: #ff8494;
+}
+.night .kw {
+  color: #d7a7ff;
+}
+.night :is(.fn, .num) {
+  color: #8dc2ff;
+}
+.night .str {
+  color: #7cdcbf;
+}
+.night .comment {
+  color: #a5b4c4;
+}
+.night #marker {
+  box-shadow: none;
+}
+@media (max-width: 1040px) {
+  .toolbar {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  #legend {
+    justify-content: space-evenly;
+    flex-wrap: wrap;
+  }
+  .actions {
+    flex-wrap: wrap;
+  }
+  #stats {
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 760px) {
+  nav .divider,
+  #keys {
+    display: none;
+  }
+  nav .wrap {
+    gap: 2px;
+  }
+  #sessions,
+  #new {
+    font-size: 0;
+    gap: 0;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+  }
+  #sessions svg:last-child {
+    display: none;
+  }
+  #github {
+    padding: 0 7px;
+    height: 32px;
+    font-size: 11px;
+  }
+  .hero {
+    gap: 12px;
+  }
+  #legend {
+    font-size: 11px;
+  }
+  #detailHead {
+    gap: 5px;
+  }
+}
+@media (max-width: 465px) {
+  [data-demo] .brand {
+    font-size: 0;
+    gap: 0;
+  }
+  #legend {
+    gap: 5px;
+    font-size: 10px;
+  }
+  .hero .button {
+    font-size: 11px;
+    padding: 0 8px;
+    gap: 5px;
+  }
+  nav .icon {
+    width: 29px;
+  }
+  .time {
+    font-size: 11px;
+  }
+  .speed select {
+    padding-left: 6px;
+  }
+  .panelHead {
+    padding: 0 8px;
+  }
+  #stats button {
+    font-size: 11px;
+    padding-left: 5px;
+  }
+}
+@media (max-width: 375px) {
+  .brand {
+    font-size: 0;
+    gap: 0;
+  }
+  .controls .icon {
+    width: 25px;
+  }
+  #stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  #legend {
+    font-size: 9px;
+  }
+}
+.night .button.dark {
+  background: #e8ebf1;
+  color: #151820;
+}
+.night .button.dark:hover {
+  background: #c5cbda;
+  color: #151820;
+}
+.night #stats,
+.night .item,
+.night #searchRow {
+  border-color: var(--line);
+}
+.night #menu button:hover,
+.night #sessions:hover {
+  color: white;
+  background: #343945;
+}
+@media (max-width: 660px) {
+  #content .info {
+    padding: 13px;
+  }
+  .info .row {
+    flex-wrap: wrap;
+    font-size: 12px;
+  }
+  dialog {
+    padding: 16px;
+  }
+  .line em {
+    font-size: 11px;
+  }
+  #hover {
+    font-size: 10px;
   }
 }
