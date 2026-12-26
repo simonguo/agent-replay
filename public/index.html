@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Agent Replay</title>
+    <link rel="icon" href="/logo.svg" />
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <nav>
+      <div class="wrap row">
+        <div class="brand row"><img src="/logo.svg" width="32" height="32" alt="" />Agent Replay</div>
+        <span class="divider"></span>
+        <button id="sessions"></button>
+        <div class="grow"></div>
+        <button id="language" class="icon"></button>
+        <button id="keys" class="icon"></button>
+        <span class="divider"></span>
+        <button id="new" class="button"></button>
+      </div>
+    </nav>
+    <main class="wrap">
+      <section class="hero row">
+        <div class="grow">
+          <div class="row">
+            <h1 id="title"></h1>
+            <span id="badge"></span>
+          </div>
+          <div id="meta" class="row"></div>
+        </div>
+        <div class="row actions">
+          <button id="insights" class="button"></button>
+          <button id="restore" class="button dark"></button>
+        </div>
+      </section>
+      <section class="card player">
+        <div class="row toolbar">
+          <div class="row controls">
+            <button id="prev" class="icon"></button>
+            <button id="play"></button>
+            <button id="next" class="icon"></button>
+            <div class="time"><b id="elapsed"></b><span>/</span><span id="duration"></span></div>
+            <label class="speed"><select id="speed"></select></label>
+          </div>
+          <div class="grow"></div>
+          <div id="legend" class="row"></div>
+        </div>
+        <div id="scrub" tabindex="0" role="slider" aria-valuemin="0">
+          <canvas></canvas>
+          <div id="ticks"></div>
+          <div id="marker"><i></i></div>
+          <div id="hover"></div>
+        </div>
+        <div class="row" id="stats"></div>
+      </section>
+      <div class="panels">
+        <section class="card events">
+          <div class="panelHead row">
+            <strong id="eventsTitle"></strong><span id="count"></span>
+            <div class="grow"></div>
+            <button id="search" class="icon"></button><button id="filter" class="icon"></button>
+          </div>
+          <div id="searchRow" hidden><input id="query" type="search" /></div>
+          <div id="feed"></div>
+        </section>
+        <section class="card detail">
+          <div class="panelHead row" id="detailHead"></div>
+          <div id="content"></div>
+        </section>
+      </div>
+    </main>
+    <dialog>
+      <div class="row">
+        <h2 class="grow"></h2>
+        <button class="icon" id="close"></button>
+      </div>
+      <div id="dialogContent"></div>
+    </dialog>
+    <div id="menu" hidden></div>
+    <div id="toast" role="status" hidden></div>
+  </body>
+</html>

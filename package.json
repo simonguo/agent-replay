@@ -1,0 +1,24 @@
+{
+  "name": "@simonguo/agent-replay",
+  "version": "0.1.0",
+  "description": "A local timeline and snapshot recorder for AI coding sessions",
+  "type": "module",
+  "bin": {
+    "agent-replay": "./bin/agent-replay.mjs"
+  },
+  "scripts": {
+    "start": "node bin/agent-replay.mjs serve",
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "license": "MIT",
+  "repository": "github:simonguo/agent-replay",
+  "files": [
+    "bin",
+    "lib",
+    "public",
+    "README.zh-CN.md"
+  ]
+}
