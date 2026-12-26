@@ -2,7 +2,13 @@
 
 **Replay an AI coding session like a video.** Scrub to a failed test, inspect the edits that came before it, and restore a copy of the code at any recorded step.
 
-[简体中文](README.zh-CN.md) · [License](LICENSE)
+[**Try the interactive demo**](https://guoxiaoming.com/agent-replay/) · [简体中文](README.zh-CN.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE)
+
+[![Test](https://github.com/simonguo/agent-replay/actions/workflows/test.yml/badge.svg)](https://github.com/simonguo/agent-replay/actions/workflows/test.yml)
+
+**Start with the [failing test](https://guoxiaoming.com/agent-replay/#demo/10).** Which edit fixes the total? Open the next successful run to compare the change. The public demo includes a sample ZIP at each step. It uses synthetic data and has no upload form.
+
+The local viewer supports English, 简体中文, 日本語 and Español, light and dark themes, and live updates while a recording runs.
 
 ![Agent Replay showing a checkout fix at 09:42 with a timeline, events and the code diff](docs/replay.png)
 
@@ -28,7 +34,7 @@ agent-replay record -- claude -p "Fix the checkout tests" --output-format stream
 agent-replay record -- npm test
 ```
 
-Open **Sessions** after the command finishes. If needed, start the viewer with `agent-replay serve --port 4317`. Reselect a running session to refresh it. The viewer reads local recordings and never re-executes recorded commands.
+Open **Sessions** after the command finishes. If needed, start the viewer with `agent-replay serve --port 4317`. Open a running session to follow new events. Select an earlier event to pause following. Links copied from the local viewer work on the same machine. The viewer reads local recordings and never re-executes recorded commands.
 
 | Source | What you can review |
 | --- | --- |
@@ -42,7 +48,7 @@ Open **Sessions** after the command finishes. If needed, start the viewer with `
 - **Space** toggles playback. **←** and **→** step between events. Drag the timeline, pick 0.5× to 60×, or press **/** to search files, commands and output. The colored waveform shows event locations. Its height is illustrative.
 - Select a metric under the timeline to jump to the relevant events. Tests show the latest recognized run's pass count when available. Open each run for the reported names, output and failures. Use verbose test output for individual case names.
 - **Insights** flags exact command repeats and highlights runs with no observed edits in between. Durations are available when the agent reports both ends of a command.
-- A failure lists edits since the last successful run of the same test command, or the start of the recording. Paths mentioned in the output rank first. Reproduce the failure in a restored copy to check a suspected cause.
+- A failure lists edits since the last successful run of the same test command, or the start of the recording. It also links to the next successful run and the edits in between. Paths mentioned in the output rank first. Reproduce the failure in a restored copy to check a suspected cause.
 - Usage is cumulative input plus output, including reported cache reads and writes for Claude. A dash means the agent did not report usage.
 - **Restore snapshot** creates a new directory containing the captured files through the selected event. It leaves the original working tree, Git index and history alone.
 
@@ -53,11 +59,23 @@ agent-replay list
 agent-replay restore demo 12 --to ./checkout-at-step-12
 ```
 
+## Reproduce a regression
+
+Run a **trusted check** in a fresh directory at the starting step and after every captured batch of edits. Verification stops at the first failed check. If the baseline fails, the tool reports that it could not isolate a regression.
+
+This example uses the built-in demo. The check fails at step 5, when the new discount test appears, even though a later step fixes it.
+
+```sh
+agent-replay verify demo -- node -e "const fs=require('node:fs'); const read=p=>fs.readFileSync(p,'utf8'); if(read('tests/checkout.test.ts').includes('discounts before tax') && read('src/lib/checkout.ts').includes('tax = subtotal * taxRate')) process.exit(1)"
+```
+
+For a real project, specify a range and a self-contained test, for example `agent-replay verify SESSION_ID --from 3 --to 17 -- node --test test/cart.test.js`. Each check has a 60-second timeout. A failure can also indicate missing dependencies or configuration. Temporary copies are removed after verification. Your command runs with your permissions and environment. Review the code first. See [security guidance](SECURITY.md).
+
 ## Storage and limitations
 
 Recordings, content-addressed blobs and restored copies live in `~/.agent-replay` by default. To move storage, set `AGENT_REPLAY_HOME` to the same absolute directory for the recorder and viewer. Keep it outside the project. The viewer binds to IPv4 loopback. Keep it private on trusted machines.
 
-- The recorder samples tracked and non-ignored untracked files at startup, at selected agent events, periodically (roughly 0.35–5 seconds depending on project size), and on exit. Rapid edits may be coalesced. Concurrent changes from other tools may be included. Multiple changes from a scan share a timestamp and are applied in event order.
+- The recorder samples tracked and non-ignored untracked files at startup, at selected agent events, periodically (roughly 0.35–5 seconds depending on project size), and on exit. Rapid edits may be coalesced. Concurrent changes from other tools may be included. A snapshot includes all edits from the selected scan in new recordings. Older recordings retain their event order.
 - Snapshots omit Git metadata, symlinks, submodule contents, files over 2 MiB, and [excluded paths](lib/snapshots.mjs) such as `.env` files and private keys. A restored directory may require dependencies and configuration. Only the executable flag is preserved from file permissions.
 - Logs retain up to 65,536 characters per command. Test recognition is heuristic. A nonzero exit can be expected, for example when a search finds nothing. Agent formats can change. Only sessions launched through the recorder are captured.
 - **Treat the data directory as private source code.** Snapshots store original bytes. Basic credential masking in logs is incomplete. Recordings are unencrypted and remain until removed. Agent Replay does not upload them.

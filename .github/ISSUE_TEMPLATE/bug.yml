@@ -1,0 +1,25 @@
+name: Bug report
+description: Report incorrect recording, replay or recovery behavior
+body:
+  - type: markdown
+    attributes:
+      value: Use synthetic data. Remove secrets, private paths and source code. For security problems, see SECURITY.md.
+  - type: textarea
+    id: steps
+    attributes:
+      label: Minimal steps to reproduce
+      placeholder: Include the command, tool version, and the event or step that shows the issue.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual results
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Agent Replay version, OS, Node, Git and browser
+    validations:
+      required: true

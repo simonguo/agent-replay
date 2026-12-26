@@ -1,0 +1,14 @@
+name: Feature or integration
+description: Suggest an agent, test runner, translation or workflow
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would you like to verify in a session?
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Example workflow
+      description: A short synthetic example helps. Do not attach real session data.
