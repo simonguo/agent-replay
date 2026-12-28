@@ -1,0 +1,17 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "agent-replay",
+  "version": "0.2.0",
+  "description": "Review a local Codex task in the original conversation, with links to test output and code changes.",
+  "license": "MIT",
+  "repository": "https://github.com/simonguo/agent-replay",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Agent Replay",
+        "shortDescription": "Review the tests and changes from a Codex task.",
+        "category": "Developer Tools"
+      }
+    }
+  }
+}

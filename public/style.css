@@ -158,6 +158,91 @@ nav .wrap {
   gap: 16px;
   padding: 31px 0 25px;
 }
+#reviewTabs {
+  gap: 20px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 20px;
+}
+#reviewTabs a {
+  color: var(--muted);
+  text-decoration: none;
+  padding: 12px 3px 10px;
+  border-bottom: 2px solid transparent;
+}
+#reviewTabs a[aria-current] {
+  color: var(--ink);
+  border-color: var(--orange);
+  font-weight: 650;
+}
+[data-review='overview'] .panels,
+[data-review='overview'] .player,
+[data-review='changes'] .player {
+  display: none;
+}
+[data-review='changes'] .panels {
+  margin-top: 0;
+}
+#reviewSummary {
+  padding: clamp(16px, 3vw, 36px);
+  margin-bottom: 24px;
+}
+#reviewSummary h2 {
+  font-size: 17px;
+  margin: 0 0 12px;
+}
+.review-outcome, .review-evidence, .review-source {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.review-outcome {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 20px;
+  margin-bottom: 20px;
+}
+.review-outcome p {
+  margin: 0;
+  color: var(--muted);
+}
+.review-evidence, .review-source {
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+}
+.review-evidence code {
+  display: block;
+  margin-top: 6px;
+  color: var(--muted);
+}
+.review-evidence pre {
+  margin: 8px 0 0;
+  white-space: pre-wrap;
+}
+.review-caption {
+  font-size: 12px;
+}
+.review-source {
+  padding-inline: 16px;
+  border-top: 0;
+  border-bottom: 1px solid var(--line);
+}
+.review-foot, .turn-label {
+  color: var(--muted);
+  font-size: 12px;
+}
+.review-foot {
+  padding-top: 12px;
+}
+.turn-label {
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+}
+#allEvents[aria-pressed='true'] {
+  color: var(--orange);
+}
 h1,
 h2,
 h3,

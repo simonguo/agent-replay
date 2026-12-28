@@ -5,6 +5,7 @@ import os from 'node:os';
 import { once } from 'node:events';
 import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { codexHistory } from './fixtures/codex-history.mjs';
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
 const browser = await chromium.launch({
@@ -108,8 +109,39 @@ try {
   await page.waitForSelector('#badge', { state: 'hidden', timeout: 10000 });
   assert.match(await page.locator('#content').innerText(), /live finished/);
   assert.equal(await page.locator('#count').innerText(), '3');
-  assert.deepEqual(errors, []);
   console.log('Live recording OK');
+  await page.close();
+
+  const { reviewTools } = await import('../lib/review-tools.mjs');
+  const fixture = codexHistory(project);
+  const review = reviewTools(fixture.connect);
+  try {
+    fs.writeFileSync(path.join(project, 'checkout.js'), 'current file');
+    const result = await review.call('review_codex_task', { workspace: project, threadId: fixture.threadId, current: true });
+    for (const width of [1280, 375]) {
+      const detail = await browser.newPage({ locale: 'zh-CN', viewport: { width, height: 900 } });
+      detail.on('pageerror', (error) => errors.push(error.message));
+      await detail.goto(result.links.overview);
+      await detail.locator('#reviewSummary').waitFor();
+      assert.match(await detail.locator('#reviewSummary').innerText(), /任务已完成.*测试通过/s);
+      assert.equal(await detail.locator('#restore').isVisible(), false);
+      assert.equal(await detail.locator('.player').isVisible(), false);
+      await detail.getByRole('link', { name: '查看失败输出' }).click();
+      await detail.locator('#content pre').first().waitFor();
+      assert.match(await detail.locator('#content pre').first().innerText(), /98 !== 97\.2/);
+      await detail.getByRole('link', { name: '对比这段改动' }).click();
+      await detail.waitForFunction(() => document.querySelectorAll('#content .line.plus').length === 2);
+      assert.equal(await detail.locator('#feed .event').count(), 1);
+      assert.match(await detail.locator('#content').innerText(), /price = 97.2/);
+      assert.match(await detail.getByRole('link', { name: '在 VS Code 打开当前文件' }).getAttribute('href'), /^vscode:\/\/file\//);
+      assert.equal(await detail.evaluate(() => document.documentElement.scrollWidth), width);
+      await detail.close();
+    }
+  } finally {
+    review.close();
+  }
+  assert.deepEqual(errors, []);
+  console.log('Codex history overview, failure output and patch comparison OK');
 } finally {
   server.close();
   await browser.close();

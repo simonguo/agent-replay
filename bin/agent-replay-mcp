@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+
+bin_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+node_bin=$(command -v node || true)
+for candidate in "$node_bin" /opt/homebrew/bin/node /usr/local/bin/node; do
+  if [ -x "$candidate" ] && "$candidate" -e 'process.exit(parseInt(process.versions.node, 10) >= 22 ? 0 : 1)'; then
+    exec "$candidate" "$bin_dir/agent-replay-mcp.mjs"
+  fi
+done
+printf '%s\n' 'Agent Replay requires Node.js 22 or newer on PATH.' >&2
+exit 1

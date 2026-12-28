@@ -1,16 +1,31 @@
 # Agent Replay
 
-**Replay an AI coding session like a video.** Scrub to a failed test, inspect the edits that came before it, and restore a copy of the code at any recorded step.
+**Review a local Codex task from its original conversation.** See what failed, which edits were saved, and whether the same test later passed. Use the standalone recorder when you need restorable snapshots.
 
 [**Try the interactive demo**](https://guoxiaoming.com/agent-replay/) · [简体中文](README.zh-CN.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE)
 
 [![Test](https://github.com/simonguo/agent-replay/actions/workflows/test.yml/badge.svg)](https://github.com/simonguo/agent-replay/actions/workflows/test.yml)
+
+**The first macOS Codex plugin release is available for local installation.** It bundles a review Skill and local MCP tools. Automatic project checkpoints are planned for a later release. [Product design (Chinese)](docs/product-design.zh-CN.md)
 
 **Start with the [failing test](https://guoxiaoming.com/agent-replay/#demo/10).** Which edit fixes the total? Open the next successful run to compare the change. The public demo includes a sample ZIP at each step. It uses synthetic data and has no upload form.
 
 The local viewer supports English, 简体中文, 日本語 and Español, light and dark themes, and live updates while a recording runs.
 
 ![Agent Replay showing a checkout fix at 09:42 with a timeline, events and the code diff](docs/replay.png)
+
+## Use in Codex on macOS
+
+With Node.js 22+, Git, and a current Codex CLI, run these commands once from the Agent Replay checkout.
+
+```sh
+codex plugin marketplace add "$PWD"
+codex plugin add agent-replay@agent-replay-local
+```
+
+Open a local Git project in Codex desktop and start a chat. After Codex works on a task, ask **“Review this task. Which test failed, what changed, and did the same test pass later?”** You can also select **agent-replay:replay-codex** from the Skill picker. If the skill is missing after install, reopen the desktop app and start a new chat. If the host cannot supply the current chat ID, choose from the tasks found for the current worktree. To find a past task, ask **“Which tasks in this project had a failing test this week?”**
+
+The reply links to the saved output and patches in a viewer on this Mac. The viewer starts on demand and links work while the plugin's local server is running. Ask for a fresh link if one expires. The available evidence depends on what Codex saved. Incomplete runs or missing output are reported as such. To restore an existing Agent Replay snapshot, open that recording from **Sessions** in the viewer. History links alone provide saved session evidence.
 
 ## Try the demo
 

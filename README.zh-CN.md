@@ -1,14 +1,29 @@
 # Agent Replay
 
-**像看视频一样回顾 AI 写代码的过程。** 拖到测试失败的时刻，检查此前改过哪些文件，然后把指定步骤的代码恢复到独立目录。
+**直接在 Codex 原对话里复盘本地任务。** 看哪个测试失败、改了哪些文件、后来同一测试是否通过。需要可恢复的源码快照时，可以使用独立录制工具。
 
 [**直接体验在线演示**](https://guoxiaoming.com/agent-replay/) · [English](README.md) · [参与贡献](CONTRIBUTING.md) · [MIT 许可](LICENSE)
+
+**macOS 版 Codex 插件首版可本地安装。** 插件包含复盘 Skill 和本地 MCP 工具。项目级自动检查点安排在后续版本。[产品设计](docs/product-design.zh-CN.md)
 
 从 [07:35 的失败测试](https://guoxiaoming.com/agent-replay/#demo/10) 开始，点开下次成功运行前的改动，看看结算金额为什么会算错。每个步骤都能下载示例代码 ZIP。在线演示只使用模拟数据，不提供上传入口。
 
 界面支持简体中文、英语、日语和西班牙语，可以切换浅色与深色模式。
 
 ![Agent Replay 的时间轴、事件列表与逐行代码对比](docs/replay.zh-CN.png)
+
+## 在 macOS Codex 中使用
+
+准备好 Node.js 22 或更高版本、Git 和新版 Codex CLI，在 Agent Replay 仓库执行一次安装。
+
+```sh
+codex plugin marketplace add "$PWD"
+codex plugin add agent-replay@agent-replay-local
+```
+
+打开 Codex 桌面端，在本机 Git 项目中开始新对话。做完任务后直接问 **「复盘一下刚才的任务。哪个测试失败了？改了哪里？后来同一个测试通过了吗？」** 也可以从 Skill 选择器选 **agent-replay:replay-codex**。安装后如果找不到 Skill，可以重新打开桌面端并新建对话。无法识别当前会话时，Codex 会列出当前工作树的候选任务。想找以前的任务，可以问 **「这个项目这周哪些任务出现过测试失败？」**
+
+回复里的链接会打开这台 Mac 上保存的命令输出和补丁。查看器按需启动，链接在插件的本地服务运行期间有效。链接过期后可以请 Codex 重新生成。可见证据取决于 Codex 实际保存的内容，缺失的测试结果或输出会单独注明。要恢复已有 Agent Replay 快照，可以从查看器的 **录制记录** 选择对应录制。
 
 ## 体验示例
 

@@ -1,5 +1,5 @@
 import icons from './icons.js';
-import { analyze, candidates } from './model.js';
+import { analyze, candidates, commandResult, evidenceExcerpt, reviewEvents, sameCommand, testResult } from './model.js';
 
 const $ = (s) => document.querySelector(s);
 import { languages, translate, detect } from './locales.js';
@@ -44,6 +44,9 @@ let session,
   last = 0,
   filter = '',
   view = 'diff',
+  reviewMode = '',
+  reviewRange,
+  showAllEvents = false,
   frame,
   request = 0;
 const dialog = $('dialog'),
@@ -98,6 +101,12 @@ document.addEventListener('pointerdown', (e) => {
 });
 window.addEventListener('resize', () => (menu.hidden = true));
 button('#close', 'x', t('Close'), () => dialog.close());
+button('#allEvents', 'layers', t('Show all events'), () => {
+  showAllEvents = !showAllEvents;
+  $('#allEvents').setAttribute('aria-pressed', String(showAllEvents));
+  feed();
+});
+$('#allEvents').setAttribute('aria-pressed', 'false');
 button('#language', 'languages', t('Language'), () => {
   popup(
     $('#language'),
@@ -245,6 +254,9 @@ scrub.setAttribute('aria-label', t('Session timeline'));
 let loadId = 0,
   refreshTimer,
   visible = [];
+function shownChange(event, i) {
+  return event.type === 'edit' && (!reviewRange || i > reviewRange[0] && i < reviewRange[1] && event.status === 'completed');
+}
 async function load(id, wanted, refresh = false) {
   const serial = ++loadId;
   clearTimeout(refreshTimer);
@@ -275,11 +287,12 @@ async function load(id, wanted, refresh = false) {
     $('#query').value = '';
   }
   $('#title').textContent = id === 'demo' ? t('Fix checkout rounding errors') : session.title;
-  $('#badge').hidden = id !== 'demo' && !session.running;
-  $('#badge').textContent = id === 'demo' ? t('Demo') : t('Recording');
+  $('#badge').hidden = id !== 'demo' && !session.running && !session.history;
+  $('#badge').textContent = id === 'demo' ? t('Demo') : session.history ? t('Session history') : t('Recording');
+  $('#restore').hidden = !!session.history;
   $('#meta').innerHTML = [
     ['folder', session.project],
-    ['git-branch', session.branch],
+    ['git-branch', session.branch || (session.history ? session.worktree : '')],
     ['bot', session.agent],
     [
       'calendar-days',
@@ -293,6 +306,7 @@ async function load(id, wanted, refresh = false) {
       }),
     ],
   ]
+    .filter(([, text]) => text)
     .map(([name, text]) => `<span>${icon(name, 15)}${esc(text)}</span>`)
     .join('');
   $('#duration').textContent = time(session.duration);
@@ -323,6 +337,7 @@ async function load(id, wanted, refresh = false) {
         `<button data-stat="${k}">${colored(name, c)}<span><b>${value}</b> ${label}</span></button>`,
     )
     .join('<span class="divider"></span>');
+  renderReview();
   draw();
   feed();
   const start =
@@ -332,7 +347,13 @@ async function load(id, wanted, refresh = false) {
         ? events.length - 1
         : id === 'demo'
           ? events.findIndex((e) => e.name === 'src/lib/checkout.ts')
-          : 0;
+          : reviewMode === 'changes' ? (visible[0] ?? 0) : 0;
+  if (reviewMode === 'changes' && !visible.length) {
+    request++;
+    $('#detailHead').textContent = t('Changes');
+    $('#content').innerHTML = '<p class="info muted">' + t('No file changes were saved') + '</p>';
+    return;
+  }
   if (refresh && !follow) {
     select(previous, position);
     return;
@@ -341,19 +362,70 @@ async function load(id, wanted, refresh = false) {
 }
 
 function kind(e) {
-  return e.exit ? 'error' : e.type;
+  return e.exit || e.status === 'failed' || testResult(e) === 'failed' ? 'error' : e.type;
 }
 function label(e) {
+  if (session.history && e.type === 'edit') {
+    if (e.status !== 'completed') return t('Unconfirmed file change');
+    return e.change === 'delete' ? t('Deleted file') : e.change === 'add' ? t('Created file') : t('Edited file');
+  }
   if (e.type === 'edit')
     return !e.after ? t('Deleted file') : !e.before ? t('Created file') : t('Edited file');
-  if (e.type === 'test') return e.exit ? t('Tests failed') : t('Tests passed');
-  if (e.cmd) return e.exit ? t('Command failed') : t('Ran command');
+  if (e.type === 'test') return t({ failed: 'Tests failed', passed: 'Tests passed', unknown: 'Test outcome unavailable' }[testResult(e)]);
+  if (e.cmd) return kind(e) === 'error' ? t('Command failed') : t('Ran command');
   if (e.start) return t('Session started');
+  if (e.role === 'user') return t('User message');
   return {
     note: t('Agent message'),
     usage: t('Token usage'),
     error: t('Agent error'),
   }[e.type];
+}
+function reviewLink(route, label, style = 'button') {
+  return '<a class="' + style + '" href="#' + session.id + route + '">' + esc(label) + '</a>';
+}
+function renderReview() {
+  const mode = session.history ? reviewMode || 'overview' : '';
+  $('main').dataset.review = mode;
+  $('#reviewTabs').hidden = !mode;
+  $('#reviewSummary').hidden = mode !== 'overview';
+  $('#allEvents').hidden = mode !== 'process';
+  $('#filter').hidden = mode === 'changes';
+  if (!mode) return;
+  const tests = reviewEvents(events);
+  const status = t({ completed: 'Task completed', interrupted: 'Task interrupted', failed: 'Task failed', inProgress: 'Task in progress' }[session.status] || 'Task status unavailable');
+  const latest = events[tests.lastTest?.index];
+  const lastCommand = !latest && events.findLastIndex((event) => event.cmd);
+  const latestLabel = latest ? label(latest) : t('No test recorded');
+  const files = new Set(events.filter((event) => event.type === 'edit' && event.status === 'completed').map((event) => event.name));
+  const failure = tests.focus;
+  const failed = failure && events[failure.index];
+  const passed = failure?.after !== undefined && events[failure.after];
+  const edits = passed ? events.slice(failure.index + 1, failure.after).filter((event) => event.type === 'edit' && event.hasPatch && event.status === 'completed') : [];
+  const between = edits.length > 0;
+  const route = between ? '/changes/' + (failure.index + 1) + '/' + (failure.after + 1) : failed ? '/' + (failure.index + 1) : files.size ? '/changes' : '/process';
+  const primary = between ? 'Compare the edits' : failed ? 'View failed test' : files.size ? 'View code changes' : 'View process';
+  const subsection = reviewMode === 'changes' && reviewRange ? t('Between failure and pass') :
+    reviewMode === 'process' && session.timing === 'turn' ? t('Times show turn starts') : '';
+  $('#reviewTabs').innerHTML = [
+    ['', 'overview', 'Overview'], ['/changes', 'changes', 'Changes'], ['/process', 'process', 'Process'],
+  ].map(([url, key, title]) => '<a href="#' + session.id + url + '"' + (mode === key ? ' aria-current="page"' : '') + '>' + t(title) + '</a>').join('') +
+  (subsection ? '<span class="muted review-caption">' + subsection + '</span>' : '');
+  if (mode !== 'overview') return;
+  const failureRows = failed ? '<h2>' + t(passed ? 'Test failed, then passed' : 'Failed test has no successful rerun on record') + '</h2>' +
+    '<div class="review-evidence"><div><b>' + t('Tests failed') + '</b><code>' + esc(failed.cmd) + '</code>' +
+    (failed.output ? '<pre>' + esc(evidenceExcerpt(failed.output)) + '</pre>' : '') + '</div>' +
+    reviewLink('/' + (failure.index + 1), t('View failed test')) + '</div>' +
+    (between ? '<div class="review-evidence"><div><b>' + t('Changes between the two runs') + '</b><code>' +
+    esc([...new Set(edits.map((event) => event.name))].slice(0, 3).join(', ')) + '</code></div></div>' : '') +
+    (passed ? '<div class="review-evidence"><div><b>' + t('Next successful run') + '</b><code>' + esc(passed.cmd) + '</code></div>' +
+    reviewLink('/' + (failure.after + 1), t('View output')) + '</div>' : '') : '';
+  $('#reviewSummary').innerHTML = '<div class="review-outcome"><div><h2>' + status + '</h2><p>' + latestLabel +
+    (latest ? ' · <code>' + esc(latest.cmd) + '</code>' + (latest.hasCounts ? ' · ' + latest.passed + t(' passed') + ' · ' + latest.failed + t(' failed') : '') : '') +
+    '</p></div>' + reviewLink(route, t(primary), 'button dark') + '</div>' + failureRows +
+    (!latest && lastCommand >= 0 ? reviewLink('/' + (lastCommand + 1), t({ failed: 'Command failed', passed: 'Command succeeded', unknown: 'Unknown exit status' }[commandResult(events[lastCommand])])) : '') +
+    '<div class="review-foot muted">' + files.size + ' ' + t('files changed') + ' · ' + t('Saved Codex records · no source snapshot') +
+    (session.truncated ? ' · ' + t('Showing recent turns only') : '') + '</div>';
 }
 function subtitle(e) {
   if (e.start && session.id !== 'demo') return t('Recording started');
@@ -362,9 +434,17 @@ function subtitle(e) {
 function feed() {
   const q = $('#query').value.toLowerCase();
   visible = [];
+  let turn;
+  const turns = [...new Set(events.map((event) => event.turn).filter(Boolean))];
+  const files = new Set();
   $('#feed').innerHTML =
     events
       .map((e, i) => {
+        if (session.history && reviewMode === 'changes') {
+          if (!shownChange(e, i) || files.has(e.name)) return '';
+          files.add(e.name);
+        }
+        if (session.history && reviewMode === 'process' && !showAllEvents && !q && !filter && i !== index && e.type === 'command' && !e.exit) return '';
         if (
           filter &&
           !(filter === 'command' ? e.cmd : filter === 'error' ? kind(e) === 'error' : e.type === filter)
@@ -373,10 +453,12 @@ function feed() {
         if (q && ![label(e), subtitle(e), e.output].join(' ').toLowerCase().includes(q)) return '';
         visible.push(i);
         const k = kind(e);
-        return `<button data-go="${i}" class="event ${index === i ? 'active' : ''}" aria-current="${index === i}"><span class="chip" style="--c:var(--${k})">${icon(types[k][0], 18)}</span><span class="grow"><b>${label(e)}</b><small>${esc(subtitle(e).slice(0, 300))}</small></span><time>${time(e.at)}</time></button>`;
+        const header = session.history && reviewMode === 'process' && e.turn && e.turn !== turn ? '<div class="turn-label">' + t('Turn') + ' ' + (turns.indexOf(e.turn) + 1) + '</div>' : '';
+        turn = e.turn;
+        return header + `<button data-go="${i}" class="event ${index === i ? 'active' : ''}" aria-current="${index === i}"><span class="chip" style="--c:var(--${k})">${icon(types[k][0], 18)}</span><span class="grow"><b>${label(e)}</b><small>${esc(subtitle(e).slice(0, 300))}</small></span><time>${time(e.at)}</time></button>`;
       })
       .join('') || `<div class="info muted">${t('No matching events')}</div>`;
-  $('#eventsTitle').textContent = filter ? types[filter][1] : t('Events');
+  $('#eventsTitle').textContent = reviewMode === 'changes' ? t('Changes') : filter ? types[filter][1] : t('Events');
   $('#count').textContent = visible.length;
   updateSteps();
   if (visible.length && index >= 0 && !visible.includes(index) && !playing) select(visible[0]);
@@ -563,8 +645,8 @@ function codeHtml(text, isDiff) {
     '<div class="code">' +
     lines
       .map((l) => {
-        if (isDiff && l.startsWith('@@')) {
-          const match = l.match(/@@ -(\d+).*?\+(\d+)/);
+        const match = isDiff && l.match(/^@@ -(\d+).*?\+(\d+)/);
+        if (match) {
           old = Number(match[1]);
           num = Number(match[2]);
           return `<div class="hunk">${esc(l)}</div>`;
@@ -585,7 +667,8 @@ function link(i, desc = '') {
 }
 function suspects(i) {
   const items = candidates(events, i);
-  const next = events.findIndex((e, n) => n > i && e.cmd && e.cmd === events[i].cmd && !e.exit);
+  const previous = events.findLastIndex((e, n) => n < i && sameCommand(e, events[i]) && e.exit === 0 && testResult(e) !== 'failed');
+  const next = events.findIndex((e, n) => n > i && sameCommand(e, events[i]) && e.exit === 0 && testResult(e) !== 'failed');
   const changes =
     next < 0
       ? ''
@@ -593,12 +676,15 @@ function suspects(i) {
           .slice(i + 1, next)
           .map((e, j) => (e.type === 'edit' ? link(i + 1 + j) : ''))
           .join('');
-  const recovery = next < 0 ? '' : `<h3>${t('Next successful run')}</h3>${changes}${link(next)}`;
+  const baseline = session.history && previous >= 0 ? '<h3>' + t('Previous successful run') + '</h3>' + link(previous) : '';
+  let recovery = next < 0 ? '' : `<h3>${t('Next successful run')}</h3>${changes}${link(next)}`;
+  if (session.history && changes) recovery += reviewLink('/changes/' + (i + 1) + '/' + (next + 1), t('Compare the edits'));
+  if (session.history && next < 0 && events[i].type === 'test') recovery = '<p>' + t('Failed test has no successful rerun on record') + '</p>';
   return (
     `<h3>${t('Possible causes')}</h3><p>${t('Edits since this command last succeeded or recording began. Paths in the output are clues, not proof.')}</p>` +
     (items.map(({ index, match }) => link(index, match ? t('· Path in output') : '')).join('') ||
       `<p>${t('No earlier edits found in this interval.')}</p>`) +
-    recovery
+    baseline + recovery
   );
 }
 async function detail() {
@@ -607,7 +693,7 @@ async function detail() {
     serial = ++request;
   const isEdit = e.type === 'edit';
   const full = $('.detail').classList.contains('full');
-  const mode = view === 'diff';
+  const mode = session.history || view === 'diff';
   $('#detailHead').innerHTML =
     (isEdit
       ? `<div class="row filename" title="${esc(e.name)}">${e.name.endsWith('.ts') ? '<span class="ts">TS</span>' : colored('file-pen-line', 'edit')}<span class="truncate">${esc(e.name)}</span></div><span class="delta"><span class="add">+${e.added}</span> <span class="del">−${e.removed}</span></span><div class="grow"></div><div class="toggle"><button data-view="diff" class="${mode ? 'on' : ''}">${t('Diff')}</button><button data-view="code" class="${mode ? '' : 'on'}">${t('Code')}</button></div>`
@@ -618,19 +704,35 @@ async function detail() {
     detail();
   });
   const content = $('#content');
+  if (session.history && isEdit) $('#detailHead .toggle').hidden = true;
   content.scrollTo(0, 0);
   if (isEdit) {
     content.textContent = '';
+    if (session.history) {
+      const revisions = reviewMode === 'changes' ? events.flatMap((event, n) => shownChange(event, n) && event.name === e.name ? [n] : []) : [i];
+      for (const [revision, step] of revisions.entries()) {
+        const data = await api('/' + session.id + '/detail/' + step);
+        if (serial !== request) return;
+        const editor = revision === 0 && data.editor?.startsWith('vscode://file/') ? '<a class="button" href="' + esc(data.editor) + '">' + t('Open current file in VS Code') + '</a>' : '';
+        const source = label(events[step]) + ' · ' + t('Saved Codex patch') + (revisions.length > 1 ? ' · ' + t('Step') + ' ' + (step + 1) : '');
+        content.insertAdjacentHTML('beforeend', '<div class="review-source muted">' + source + editor + '</div>' +
+          (data.patch ? codeHtml(data.patch, true) : '<p class="info muted">' + t('No patch was saved') + '</p>'));
+      }
+      return;
+    }
     const data = await api('/' + session.id + '/detail/' + i);
     if (serial !== request) return;
     content.innerHTML =
       (!mode && !e.after ? `<div class="hunk">${t('Deleted · previous contents')}</div>` : '') +
       codeHtml(mode ? data.patch : data.code, mode);
   } else {
+    const exit = e.exit == null ? t('Unknown exit status') : t('Exit') + ' ' + Number(e.exit);
     const result = e.cmd
-      ? `<div class="row">${colored(e.exit ? 'circle-x' : 'circle-check-big', e.exit ? 'error' : 'test')} &nbsp; ${t('Exit')} ${Number(e.exit)} ${e.duration != null ? ' · ' + e.duration.toFixed(2) + 's' : ''} ${e.type === 'test' && (e.passed || e.failed) ? ' · ' + e.passed + t(' passed · ') + e.failed + t(' failed') : ''}</div><div class="cmd">$ ${esc(e.cmd)}</div>`
+      ? `<div class="row">${colored(kind(e) === 'error' ? 'circle-x' : 'terminal', kind(e))} &nbsp; ${exit} ${e.duration != null ? ' · ' + e.duration.toFixed(2) + 's' : ''} ${e.type === 'test' && (e.passed || e.failed) ? ' · ' + e.passed + t(' passed · ') + e.failed + t(' failed') : ''}</div><div class="cmd">$ ${esc(e.cmd)}</div>`
       : '';
-    content.innerHTML = `<div class="info">${result}${e.type === 'usage' ? usage(e) : '<pre>' + esc(e.start ? subtitle(e) : e.output || t('No output')) + '</pre>'}${kind(e) === 'error' ? suspects(i) : ''}</div>`;
+    const output = e.output || t(session.history && e.cmd && !e.hasOutput ? 'No output was saved' : 'No output');
+    const cwd = session.history && e.cwd ? '<p class="muted">' + esc(e.cwd) + '</p>' : '';
+    content.innerHTML = `<div class="info">${result}${cwd}${e.type === 'usage' ? usage(e) : '<pre>' + esc(e.start ? subtitle(e) : output) + '</pre>'}${kind(e) === 'error' ? suspects(i) : ''}</div>`;
   }
 }
 function usage(e) {
@@ -735,13 +837,16 @@ document.addEventListener('click', async (e) => {
   const d = b.dataset;
   if (d.lang) {
     localStorage.setItem('ar.lang', d.lang);
-    history.replaceState(null, '', location.pathname + location.search);
+    if (!session?.history) history.replaceState(null, '', location.pathname + location.search);
     location.reload();
     return;
   }
   if (menu.contains(b)) menu.hidden = true;
   if (d.session) {
     menu.hidden = true;
+    reviewMode = '';
+    reviewRange = undefined;
+    history.replaceState(null, '', location.pathname + location.search);
     await load(d.session);
   }
   if (d.filter != null) {
@@ -811,7 +916,18 @@ document.addEventListener('keydown', (e) => {
 const initial = await api('');
 token = initial.token;
 async function navigate() {
-  const [id, step] = location.hash.slice(1).split('/');
+  const [id, step, from, to] = location.hash.slice(1).split('/');
+  if (!hosted && /^history-[a-f0-9-]{36}$/.test(id)) {
+    reviewMode = step === 'changes' ? 'changes' : step ? 'process' : 'overview';
+    reviewRange = reviewMode === 'changes' && from && to && Number(from) > 0 && Number(to) > Number(from) ? [Number(from) - 1, Number(to) - 1] : undefined;
+    const wanted = /^\d+$/.test(step || '') ? Number(step) - 1 : undefined;
+    if (Number.isInteger(wanted)) showAllEvents = true;
+    $('#allEvents').setAttribute('aria-pressed', String(showAllEvents));
+    await load(id, wanted);
+    return;
+  }
+  reviewMode = '';
+  reviewRange = undefined;
   const valid = initial.items.some((item) => item.id === id);
   const selected = valid
     ? id

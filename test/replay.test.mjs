@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
+import { get } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { analyze, candidates } from '../public/model.js';
@@ -176,6 +177,15 @@ test('HTTP serves demo, restricts cross-origin reads and checks restore requests
   assert.equal(analyze(sample.events).passed, 12);
   assert.ok(!sample.base);
   assert.equal((await fetch(url, { headers: { origin: 'https://example.org' } })).status, 403);
+  const navigation = { 'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document' };
+  const status = (destination) => new Promise((resolve, reject) => {
+    get(destination, { headers: navigation }, (response) => {
+      response.resume();
+      resolve(response.statusCode);
+    }).on('error', reject);
+  });
+  assert.equal(await status(base), 200);
+  assert.equal(await status(url), 403);
   assert.equal((await fetch(url + '/demo/restore/0', { method: 'POST' })).status, 403);
   const restored = await (
     await fetch(url + '/demo/restore/0', { method: 'POST', headers: { 'X-Replay-Token': token } })

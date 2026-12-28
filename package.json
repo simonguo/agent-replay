@@ -1,7 +1,7 @@
 {
   "name": "@simonguo/agent-replay",
   "version": "0.2.0",
-  "description": "A local timeline and snapshot recorder for AI coding sessions",
+  "description": "Local Codex task review and snapshot recording for AI coding sessions",
   "type": "module",
   "bin": {
     "agent-replay": "./bin/agent-replay.mjs"
@@ -19,6 +19,11 @@
     "bin",
     "lib",
     "public",
+    "skills",
+    ".agents/plugins/marketplace.json",
+    "plugin.json",
+    "mcp.json",
+    "docs/product-design.zh-CN.md",
     "README.zh-CN.md"
   ]
 }
