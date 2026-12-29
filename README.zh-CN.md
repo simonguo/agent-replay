@@ -1,6 +1,6 @@
 # Agent Replay
 
-**直接在 Codex 原对话里复盘本地任务。** 看哪个测试失败、改了哪些文件、后来同一测试是否通过。需要可恢复的源码快照时，可以使用独立录制工具。
+**在 Codex 原对话里复盘任务、对比代码、找回改动前的源码。** 直接问哪个测试失败过、改了哪里、后来是否通过。想保留源码时，给当前工作树开启自动检查点。
 
 [**直接体验在线演示**](https://guoxiaoming.com/agent-replay/) · [English](README.md) · [参与贡献](CONTRIBUTING.md) · [MIT 许可](LICENSE)
 
@@ -8,12 +8,10 @@
 
 ## 在 macOS Codex 中使用
 
-安装一次 Agent Replay 插件即可。插件内的 Skill 负责理解复盘请求，本地 MCP 工具负责读取 Codex 保存的记录和生成链接。准备好 Node.js 22 或更高版本、Git 和新版 Codex CLI。已有仓库时，从仓库根目录执行最后两行。[产品设计](docs/product-design.zh-CN.md)
+准备好 Node.js 22 或更高版本、Git 和支持插件的 Codex CLI。用下面两行从 GitHub 添加插件市场并安装 Agent Replay。插件内置 Skill、本地 MCP 工具和可选的自动保存钩子。[产品设计](docs/product-design.zh-CN.md)
 
 ```sh
-git clone https://github.com/simonguo/agent-replay.git
-cd agent-replay
-codex plugin marketplace add "$PWD"
+codex plugin marketplace add simonguo/agent-replay
 codex plugin add agent-replay@agent-replay-local
 ```
 
@@ -23,11 +21,41 @@ codex plugin add agent-replay@agent-replay-local
 | --- | --- |
 | 刚才失败的测试，后来通过了吗？ | 点 **查看失败输出** 检查断言。相同目录、相同测试命令有成功复测和中间补丁时，点 **对比这段改动**。 |
 | 失败之后都改了哪些文件？ | 即使尚待复测，回复也会列出已确认的改动。摘要每组最多列 12 个路径，**变更** 页显示记录里的完整列表和可用补丁。 |
-| 这个项目这周哪些任务出现过测试失败？ | 按失败所在轮次的开始时间筛选。只给日期时，从本机当天零点算起。搜索覆盖有限时，回复会注明。 |
+| 这个项目这周哪些任务出现过测试失败？ | 按失败所在轮次的开始时间筛选。只给日期时，从本机当天零点算起。说「继续找更早的」可以翻页，也能按文件路径搜索。 |
+| 给这个项目开启自动检查点。 | 立即保存初始版本，返回工作树、存储位置和钩子状态。 |
+| 手动保存一版，叫「重构前」。 | 记下当前文件，之后可以按名称找到这版。 |
+| 对比最近两个检查点，把改动前的版本打开成独立副本。 | 打开逐行差异，查看恢复路径，在 VS Code 中打开副本。 |
 
 命令退出码为 0 且输出中能识别到用例通过，才能确认测试通过。零用例或缺少有效输出时会显示 **命令成功 · 测试结果未知**。**过程** 按步骤回放，事件旁的时间是所在轮次开始时的相对时间。
 
-本机查看器按需启动，每个插件服务保留最近 16 份不同的复盘。复制链接可以保留概览、所选文件和对比范围，链接仅在这台 Mac 上有效。服务退出或记录被淘汰后，回原对话说「重新复盘这次任务，生成新链接」。已有录制的源码快照可以从 **录制记录** 中恢复。项目级自动检查点安排在后续版本。
+本机查看器按需启动，每个插件服务保留最近 16 份不同的复盘视图。复制链接可以保留概览、所选文件和对比范围，链接仅在这台 Mac 上有效。服务退出或链接过期后，回原对话说「重新复盘这次任务，生成新链接」。长会话每页最多 100 轮，可要求 Codex 继续查看更早的轮次。每页的统计只覆盖当前显示的记录。
+
+## 保存和找回源码
+
+1. 在目标 Git 项目说「开启自动检查点」，或在复盘页点 **检查点 → 开启**。各工作树默认关闭，开启时保存初始版本。需要临时保留一版时，随时可点 **保存检查点**。
+2. 首次使用自动保存，在 Codex **设置 → Hooks** 或 CLI 的 `/hooks` 中查看并信任 Agent Replay 的三项钩子。回到查看器点 **重新检查**。此后在提交请求时、轮次结束时保存，轮次中断时也会尝试保存。点 **暂停** 可停止后续自动保存，已存版本仍可用。[Codex 钩子说明](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks)
+3. 选择任意两个检查点，按文件名查找差异。在任一版本下点 **打开独立副本**，核对文件数量和存放位置，再创建新目录。历史补丁仅供复盘，找回源码需要当时已保存的检查点或录制快照。
+
+要定位一次失败，可以说「用 `node --test test/cart.test.js` 验证检查点 3 到 8」。请给出你信任的、自包含的命令。Codex 使用插件内置 CLI，从起点开始逐版在临时副本中执行，遇到首个非零退出码即停。每次限时 60 秒。起点失败、依赖缺失或超时都需要单独排查。[安全说明](SECURITY.md)
+
+<details>
+<summary>在终端操作检查点</summary>
+
+在本仓库执行 `npm link` 后，进入目标工作树。请把示例编号换成 `list` 返回的编号。自动保存需要在 Codex 中安装插件并信任钩子。
+
+```sh
+agent-replay checkpoint enable
+agent-replay checkpoint save --label "重构前"
+agent-replay checkpoint list
+agent-replay checkpoint compare 3 8
+agent-replay checkpoint restore 3
+agent-replay checkpoint verify 3 8 -- node --test test/cart.test.js
+agent-replay checkpoint pause
+```
+
+`compare` 列出新增、修改和删除的文件，逐行差异可在查看器中打开。
+
+</details>
 
 ## 体验示例
 
@@ -92,13 +120,16 @@ agent-replay verify SESSION_ID --from 3 --to 17 -- node --test test/cart.test.js
 
 ## 存储与边界
 
-默认数据目录为 `~/.agent-replay`，包含录制记录、按内容去重的文件和恢复副本。可在录制器与查看器中将 `AGENT_REPLAY_HOME` 设为同一绝对路径，建议放在项目之外。查看器仅监听本机 IPv4 回环地址，请在可信设备上使用。
+默认数据目录为 `~/.agent-replay`，包含检查点、录制记录、按内容去重的文件和恢复副本。将 `AGENT_REPLAY_HOME` 设为项目外的绝对路径可更换存储位置。自定义插件可在安装源 `mcp.json` 的 `mcpServers.agent-replay.env` 中配置该路径，钩子与插件内置 CLI 共用此配置。使用外置盘时，可指定挂载点 `AGENT_REPLAY_STORAGE_VOLUME` 和 macOS 卷 UUID `AGENT_REPLAY_STORAGE_UUID`。存储卷离线期间的轮次会缺少快照，重新挂载后可继续保存。查看器仅监听本机 IPv4 回环地址。
 
 - 录制器在开始、部分助手事件、定时采样和结束时检查 Git 已跟踪及未被忽略的未跟踪文件。采样间隔约 0.35 至 5 秒，取决于项目大小。快速连续的改动可能合并，其他程序同时写入也可能被记录。新版录制将同一次扫描中的改动一起恢复，旧版记录仍按事件顺序恢复。
 - 快照跳过 Git 元数据、符号链接、子模块内容、大于 2 MiB 的文件，以及 `.env` 和私钥等[排除路径](lib/snapshots.mjs)。文件权限仅保留可执行标志。恢复后可能需要另行安装依赖和配置环境。
-- 每条命令最多保留末尾 65,536 个字符。测试类型和数量根据命令、输出识别。非零退出码会标为错误，也可能只是搜索没有命中。助手输出格式变化会影响解析。仅录制通过本工具启动的任务。
+- 检查点按工作树的实际路径管理，采集范围与录制快照相同。保存时为磁盘预留约 256 MiB。手动编辑和其他工具同时写入的内容也可能被采集。轮次内的中间版本、超时或中断时的文件可能缺失。
+- 每条命令最多保留末尾 65,536 个字符。测试类型和数量根据命令、输出识别。非零退出码会标为错误，也可能只是搜索没有命中。助手输出格式变化会影响解析。
 - **请把录制数据视为私有源码。** 文件内容按原样存储。日志会遮盖部分常见凭据，仍可能包含敏感信息。数据未加密，会保留到手动删除。Agent Replay 不上传录制内容。
 
 ## 开发
+
+从本地源码安装插件时，在仓库根目录执行 `codex plugin marketplace add "$PWD"`，再执行 `codex plugin add agent-replay@agent-replay-local`。本地源码与 GitHub 安装方式共用市场名，选择其中一种即可。
 
 运行 `npm test` 验证录制、解析、快照、HTTP 服务和分析逻辑。前端使用原生 ES 模块，服务端使用 Node 内置模块与 Git。项目采用 [MIT 许可](LICENSE)。随附的 [Inter 字体](public/Inter-LICENSE) 与 [Lucide 图标](public/Lucide-LICENSE) 保留各自许可。

@@ -182,6 +182,39 @@ try {
     await pendingPage.waitForSelector('#unavailable');
     assert.match(await pendingPage.innerText('#unavailable'), /复盘链接已过期/);
     await pendingPage.close();
+
+    const versions = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1280, height: 900 } });
+    versions.setDefaultTimeout(8000);
+    versions.on('pageerror', (error) => errors.push(error.message));
+    await versions.goto(result.links.overview);
+    await versions.getByRole('link', { name: '检查点' }).click();
+    await versions.click('#toggleCheckpoints');
+    await versions.waitForSelector('#toCheckpoint');
+    await versions.getByText('自动保存等待授权').waitFor();
+    for (const hook of fixture.hooks) hook.trustStatus = 'trusted';
+    await versions.getByRole('button', { name: '重新检查' }).click();
+    await versions.getByText('已开启自动检查点').waitFor();
+    fs.writeFileSync(path.join(project, 'checkout.js'), 'changed');
+    await versions.click('#saveCheckpoint');
+    await versions.waitForSelector('#content .plus');
+    assert.match(await versions.innerText('#content'), /current file[\s\S]*changed/);
+    assert.equal(await versions.innerText('#detailHead .delta'), '+1 −1');
+    await versions.selectOption('#fromCheckpoint', '2');
+    await versions.getByText('两个检查点的文件内容和权限相同').waitFor();
+    await versions.selectOption('#fromCheckpoint', '1');
+    await versions.waitForSelector('#content .plus');
+    await versions.setViewportSize({ width: 320, height: 900 });
+    assert.equal(await versions.evaluate(() => document.documentElement.scrollWidth), 320);
+    await versions.click('[data-restore="1"]');
+    await versions.click('#createCopy');
+    const copy = await versions.locator('dialog [data-copy]').getAttribute('data-copy');
+    assert.equal(fs.readFileSync(path.join(copy, 'checkout.js'), 'utf8'), 'current file');
+    assert.equal(fs.readFileSync(path.join(project, 'checkout.js'), 'utf8'), 'changed');
+    await versions.click('#close');
+    await versions.click('#toggleCheckpoints');
+    await versions.getByText('自动检查点已关闭').waitFor();
+    await versions.close();
+    console.log('Checkpoint controls, comparison and independent recovery OK');
   } finally {
     review.close();
   }

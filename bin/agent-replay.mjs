@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import './plugin-storage.mjs';
+import { checkpoints, compareCheckpoints, restoreCheckpoint, updateCheckpoints, verifyCheckpoints, worktree } from '../lib/checkpoints.mjs';
 import { verify } from '../lib/verify.mjs';
 import { record } from '../lib/record.mjs';
 import { serve, list, read } from '../lib/server.mjs';
@@ -8,6 +10,30 @@ const [action = 'serve', ...args] = process.argv.slice(2);
 const option = (key) => (args.includes(key) ? args[args.indexOf(key) + 1] : undefined);
 try {
   switch (action) {
+    case 'checkpoint': {
+      const [operation = 'list', first, last] = args;
+      const root = worktree(process.cwd());
+      if (operation === 'verify') {
+        if (args[3] !== '--') throw Error('Use checkpoint verify FROM TO -- command');
+        const checks = verifyCheckpoints(root, Number(first), Number(last), args.slice(4), (check) => {
+          console.log(JSON.stringify(check));
+        });
+        if (checks.at(-1).exit) {
+          console.error(checks.length === 1 ? 'Baseline check failed.' : 'First failing checkpoint ' + checks.at(-1).step);
+          process.exitCode = 1;
+        }
+        break;
+      }
+      let result;
+      if (operation === 'list') result = checkpoints(root);
+      else if (operation === 'restore') result = restoreCheckpoint(root, Number(first));
+      else if (operation === 'compare') result = compareCheckpoints(root, Number(first), Number(last));
+      else if (['enable', 'pause', 'save'].includes(operation)) {
+        result = await updateCheckpoints(root, operation, { label: option('--label'), threadId: process.env.CODEX_THREAD_ID });
+      } else throw Error('Choose enable, pause, save, list, compare, restore or verify.');
+      console.log(JSON.stringify(result, null, 2));
+      break;
+    }
     case 'serve':
       serve(Number(option('--port') ?? 4317)).on('error', (err) => {
         console.error(
@@ -62,6 +88,10 @@ agent-replay record [--title "Task"] -- codex exec --json "Task"
 agent-replay record -- claude -p "Task" --output-format stream-json --verbose
 agent-replay record -- npm test
 agent-replay list
+agent-replay checkpoint enable|pause|save|list [--label NAME]
+agent-replay checkpoint compare FROM TO
+agent-replay checkpoint restore ID
+agent-replay checkpoint verify FROM TO -- command
 agent-replay verify SESSION_ID [--from STEP] [--to STEP] -- command
 agent-replay restore SESSION_ID STEP [--to NEW_DIRECTORY]`);
   }

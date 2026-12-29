@@ -5,6 +5,9 @@ bin_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 node_bin=$(command -v node || true)
 for candidate in "$node_bin" /opt/homebrew/bin/node /usr/local/bin/node; do
   if [ -x "$candidate" ] && "$candidate" -e 'process.exit(parseInt(process.versions.node, 10) >= 22 ? 0 : 1)'; then
+    if [ "${1:-}" = hook ]; then
+      exec "$candidate" "$bin_dir/checkpoint-hook.mjs"
+    fi
     exec "$candidate" "$bin_dir/agent-replay-mcp.mjs"
   fi
 done

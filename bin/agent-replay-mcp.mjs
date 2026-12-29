@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import './plugin-storage.mjs';
 import { createInterface } from 'node:readline';
 import { reviewTools } from '../lib/review-tools.mjs';
 
@@ -23,7 +24,7 @@ input.on('line', async (line) => {
   if (id === undefined) return;
   if (method === 'initialize') {
     const protocolVersion = versions.includes(params?.protocolVersion) ? params.protocolVersion : versions[0];
-    send({ id, result: { protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'agent-replay', version: '0.2.1' } } });
+    send({ id, result: { protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'agent-replay', version: '0.3.0' } } });
   } else if (method === 'ping') {
     send({ id, result: {} });
   } else if (method === 'tools/list') {

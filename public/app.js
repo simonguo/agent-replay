@@ -137,8 +137,8 @@ setTheme(
 );
 button('#share', 'arrow-up-right', t('Copy link'), async () => {
   const link = new URL(location.href);
-  if (reviewMode === 'changes') {
-    const route = link.hash.split('?')[0];
+  if (reviewMode === 'changes' || session.checkpoints) {
+    const route = session.checkpoints ? session.id + checkpointRoute() : link.hash.split('?')[0];
     link.hash = index < 0 ? route : route + '?step=' + (index + 1);
   } else if (reviewMode !== 'overview') link.hash = session.id + '/' + (index + 1);
   try {
@@ -264,7 +264,7 @@ let loadId = 0,
 function shownChange(event, i) {
   return isCompletedEdit(event) && (!reviewRange || i > reviewRange[0] && i < reviewRange[1]);
 }
-function expiredReview() {
+function unavailable(message) {
   pause();
   request++;
   session = undefined;
@@ -272,18 +272,30 @@ function expiredReview() {
   $('main').hidden = true;
   $('#share').hidden = true;
   $('#unavailable').hidden = false;
-  $('#unavailable').textContent = t('This review link expired. Ask Codex to review the task again for a new link.');
+  $('#unavailable').textContent = message;
 }
-async function load(id, wanted, refresh = false) {
+function expiredReview() {
+  unavailable(t('This review link expired. Ask Codex to review the task again for a new link.'));
+}
+async function load(id, wanted, refresh = false, suffix = '') {
   const serial = ++loadId;
   clearTimeout(refreshTimer);
   if (!refresh) pause();
   let next;
   try {
-    next = await api('/' + id);
+    next = await api('/' + id + suffix);
   } catch (error) {
     if (serial !== loadId) return;
     if (id.startsWith('history-') && error.status === 404) return expiredReview();
+    if (suffix) {
+      unavailable(t(error.message));
+      const retry = document.createElement('button');
+      retry.className = 'button';
+      retry.textContent = t('Retry');
+      retry.onclick = navigate;
+      $('#unavailable').append(' ', retry);
+      return;
+    }
     if (refresh) {
       refreshTimer = setTimeout(() => load(id, null, true), 4000);
       return;
@@ -310,15 +322,16 @@ async function load(id, wanted, refresh = false) {
   }
   $('#title').textContent = id === 'demo' ? t('Fix checkout rounding errors') : session.title;
   $('#badge').hidden = id !== 'demo' && !session.running && !session.history;
-  $('#badge').textContent = id === 'demo' ? t('Demo') : session.history ? t('Session history') : t('Recording');
+  $('#badge').textContent = session.checkpoints ? t('Checkpoints') : id === 'demo' ? t('Demo') : session.history ? t('Session history') : t('Recording');
   $('#restore').hidden = !!session.history;
+  $('#insights').hidden = !!session.checkpoints;
   $('#meta').innerHTML = [
     ['folder', session.project],
     ['git-branch', session.branch || (session.history ? session.worktree : '')],
     ['bot', session.agent],
     [
       'calendar-days',
-      new Date(session.started).toLocaleString(lang, {
+      session.started && new Date(session.started).toLocaleString(lang, {
         month: 'short',
         day: 'numeric',
         year: 'numeric',
@@ -370,10 +383,10 @@ async function load(id, wanted, refresh = false) {
         : id === 'demo'
           ? events.findIndex((e) => e.name === 'src/lib/checkout.ts')
           : visible[0] ?? 0;
-  if (reviewMode === 'changes' && !visible.length) {
+  if ((reviewMode === 'changes' || session.checkpoints) && !visible.length) {
     request++;
     $('#detailHead').textContent = t('Changes');
-    $('#content').innerHTML = '<p class="info muted">' + t('No file changes were saved') + '</p>';
+    $('#content').innerHTML = '<p class="info muted">' + t(session.checkpoints ? 'No differences between these checkpoints' : 'No file changes were saved') + '</p>';
     return;
   }
   if (refresh && !follow) {
@@ -428,18 +441,113 @@ function lastCommandLink() {
   const status = { failed: 'Command failed', passed: 'Command succeeded', unknown: 'Ran command' }[result];
   return reviewLink('/' + (index + 1), t(status) + ' · ' + exitLabel(event));
 }
+function checkpointRoute() {
+  const { from, to } = session.checkpoints;
+  return '/checkpoints' + (from && to ? '/' + from + '/' + to : '');
+}
+function checkpointLabel(entry) {
+  const kind = { before: 'Before turn', after: 'After turn', interrupt: 'Interrupted turn', baseline: 'Baseline', save: 'Manual save' };
+  return '#' + entry.id + ' · ' + new Date(entry.saved).toLocaleString(lang) + ' · ' + (entry.label || t(kind[entry.kind]));
+}
+let checkpointHooks;
+async function showHookStatus(endpoint, worktree) {
+  const status = $('#checkpointStatus');
+  const hint = $('#hookHint');
+  if (checkpointHooks?.worktree !== worktree) {
+    checkpointHooks = { worktree, pending: api(endpoint + 'hooks', 'POST') };
+  }
+  const { hooks } = await checkpointHooks.pending.catch(() => ({ hooks: 'unknown' }));
+  if (hooks === 'ready') {
+    status.textContent = t('Automatic checkpoints on');
+    return;
+  }
+  status.textContent = t(hooks === 'review-required' ? 'Automatic saves need approval' : 'Check automatic saves');
+  hint.hidden = false;
+  hint.textContent = t(hooks === 'review-required'
+    ? 'Review Agent Replay in Codex Settings → Hooks to allow automatic saves.'
+    : 'Check Agent Replay in Codex Settings → Hooks. You can still save manually.');
+  const retry = document.createElement('button');
+  retry.textContent = t('Check again');
+  retry.onclick = () => {
+    checkpointHooks = undefined;
+    hint.hidden = true;
+    showHookStatus(endpoint, worktree);
+  };
+  hint.append(' ', retry);
+}
+function renderCheckpoints() {
+  const { enabled, storage, entries, from, to } = session.checkpoints;
+  const panel = $('#checkpoints');
+  const latest = entries.at(-1);
+  const selector = (key, selected, title) => {
+    const options = entries.toReversed().map((entry) =>
+      '<option value="' + entry.id + '"' + (entry.id === selected ? ' selected' : '') + '>' + esc(checkpointLabel(entry)) + '</option>',
+    ).join('');
+    return '<div><label>' + title + '<select id="' + key + '">' + options + '</select></label>' +
+      '<button data-restore="' + selected + '">' + t('Open independent copy') + ' #' + selected + '</button></div>';
+  };
+  const pair = entries.length > 1 ? selector('fromCheckpoint', from, t('Compare from')) : '';
+  panel.innerHTML = '<div class="row"><strong class="grow" id="checkpointStatus" role="status">' + t(enabled ? 'Checking Codex hooks…' : 'Automatic checkpoints off') + '</strong>' +
+    '<button class="button" id="toggleCheckpoints">' + t(enabled ? 'Pause' : 'Enable') + '</button>' +
+    '<button class="button dark" id="saveCheckpoint">' + t('Save checkpoint') + '</button></div>' +
+    '<p class="muted">' + t('Storage') + ' · ' + esc(storage) + '</p>' +
+    '<p id="hookHint" hidden></p>' +
+    (latest ? '<p>' + t('Latest checkpoint') + ' ' + esc(checkpointLabel(latest)) + '</p>' +
+      '<div class="checkpoint-pair">' + pair + selector('toCheckpoint', to, pair ? t('Compare to') : t('Checkpoint')) + '</div>' :
+      '<p>' + t('Save a first version to compare or recover later.') + '</p>');
+  panel.onchange = () => {
+    location.hash = session.id + '/checkpoints/' + $('#fromCheckpoint').value + '/' + $('#toCheckpoint').value;
+  };
+  const endpoint = '/' + session.id + '/checkpoints/';
+  if (enabled) showHookStatus(endpoint, session.worktree);
+  async function update(action, control) {
+    control.disabled = true;
+    try {
+      const current = loadId;
+      const { latest } = await api(endpoint + action, 'POST');
+      if (current !== loadId) return;
+      if (action === 'pause') await navigate();
+      else location.hash = session.id + '/checkpoints/' + (to || latest) + '/' + latest;
+    } finally {
+      control.disabled = false;
+    }
+  }
+  $('#toggleCheckpoints').onclick = (event) => update(enabled ? 'pause' : 'enable', event.currentTarget);
+  $('#saveCheckpoint').onclick = (event) => update('save', event.currentTarget);
+  for (const control of panel.querySelectorAll('[data-restore]')) {
+    control.onclick = () => {
+      const entry = entries.find((item) => item.id === Number(control.dataset.restore));
+      modal(t('Open independent copy'), '<p>' + esc(checkpointLabel(entry)) + '</p>' +
+        '<p>' + entry.files + ' ' + t('files in a new directory') + ' · ' + t('Skipped paths') + ' ' + entry.skipped + '</p>' +
+        '<pre>' + esc(session.worktree) + ' → ' + esc(session.checkpoints.restored) + '/checkpoint-' + entry.id + '-…</pre>' +
+        '<button class="button dark" id="createCopy">' + t('Restore to new directory') + '</button>');
+      $('#createCopy').onclick = async (event) => {
+        event.currentTarget.disabled = true;
+        const result = await api(endpoint + 'restore/' + entry.id, 'POST');
+        modal(t('Snapshot restored'), '<p>' + result.count + ' ' + t('files restored to') + '</p><pre>' + esc(result.dir) + '</pre>' +
+          '<div class="row"><a class="button dark" href="' + esc(result.editor) + '">' + t('Open copy in VS Code') + '</a>' +
+          '<button class="button" data-copy="' + esc(result.dir) + '">' + t('Copy path') + '</button></div>');
+      };
+    };
+  }
+}
 function renderReview() {
   const mode = session.history ? reviewMode || 'overview' : '';
   $('main').dataset.review = mode;
-  $('#reviewTabs').hidden = !mode;
+  $('#reviewTabs').hidden = !mode || !!session.checkpointOnly;
   $('#reviewSummary').hidden = mode !== 'overview';
+  $('#checkpoints').hidden = !session.checkpoints;
+  if (!session.checkpoints?.enabled) checkpointHooks = undefined;
+  $('.panels').hidden = !!session.checkpoints && session.checkpoints.entries.length < 2;
+  if (session.checkpoints) renderCheckpoints();
   $('#allEvents').hidden = mode !== 'process';
-  $('#filter').hidden = mode === 'changes';
+  $('#filter').hidden = mode === 'changes' || !!session.checkpoints;
   if (!mode) return;
   const subsection = reviewMode === 'changes' && reviewRange ? t('Between failure and pass') :
     reviewMode === 'process' && session.timing === 'turn' ? t('Playback follows steps. Times show turn starts.') : '';
   $('#reviewTabs').innerHTML = [
     ['', 'overview', 'Overview'], ['/changes', 'changes', 'Changes'], ['/process', 'process', 'Process'],
+    ['/checkpoints', 'checkpoints', 'Checkpoints'],
   ].map(([url, key, title]) => '<a href="#' + session.id + url + '"' + (mode === key ? ' aria-current="page"' : '') + '>' + t(title) + '</a>').join('') +
   (subsection ? '<span class="muted review-caption">' + subsection + '</span>' : '');
   if (mode !== 'overview') return;
@@ -465,8 +573,9 @@ function renderReview() {
   $('#reviewSummary').innerHTML = '<div class="review-outcome"><div><h2>' + status + '</h2><p>' +
     testSummary(latest) + '</p></div>' + reviewLink(route, t(primary), 'button dark') + '</div>' + failureRows +
     (latest ? '' : lastCommandLink()) +
-    '<div class="review-foot muted">' + files.size + ' ' + t('files changed') + ' · ' + t('Saved Codex records · no source snapshot') +
-    (session.truncated ? ' · ' + t('Showing recent turns only') : '') + '</div>';
+    '<div class="review-foot muted">' + files.size + ' ' + t('files changed') + ' · ' +
+    (session.hasCheckpoints ? reviewLink('/checkpoints', t('Checkpoints'), '') : t('Saved Codex records · no source snapshot')) +
+    (session.truncated ? ' · ' + t('Showing part of this conversation') : '') + '</div>';
 }
 function subtitle(e) {
   if (e.start && session.id !== 'demo') return t('Recording started');
@@ -499,7 +608,7 @@ function feed() {
         return header + `<button data-go="${i}" class="event ${index === i ? 'active' : ''}" aria-current="${index === i}"><span class="chip" style="--c:var(--${k})">${icon(types[k][0], 18)}</span><span class="grow"><b>${label(e)}</b><small>${esc(subtitle(e).slice(0, 300))}</small></span><time>${time(e.at)}</time></button>`;
       })
       .join('') || `<div class="info muted">${t('No matching events')}</div>`;
-  $('#eventsTitle').textContent = reviewMode === 'changes' ? t('Changes') : filter ? types[filter][1] : t('Events');
+  $('#eventsTitle').textContent = session.checkpoints || reviewMode === 'changes' ? t('Changes') : filter ? types[filter][1] : t('Events');
   $('#count').textContent = visible.length;
   updateSteps();
   if (visible.length && index >= 0 && !visible.includes(index) && !playing) select(visible[0]);
@@ -591,7 +700,7 @@ function play() {
   frame = requestAnimationFrame(tick);
 }
 function draw() {
-  if (!session) return;
+  if (!session || session.checkpoints) return;
   const c = $('canvas'),
     w = c.clientWidth,
     h = c.clientHeight,
@@ -789,7 +898,7 @@ async function detail() {
       for (const [revision, step] of revisions.entries()) {
         let data;
         try {
-          data = await api('/' + session.id + '/detail/' + step);
+          data = await api('/' + session.id + (session.checkpoints ? checkpointRoute() : '') + '/detail/' + step);
         } catch (error) {
           if (serial !== request) return;
           if (error.status === 404) return expiredReview();
@@ -797,6 +906,13 @@ async function detail() {
         }
         if (serial !== request) return;
         const editor = revision === 0 && data.editor?.startsWith('vscode://file/') ? '<a class="button" href="' + esc(data.editor) + '">' + t('Open current file in VS Code') + '</a>' : '';
+        if (session.checkpoints) {
+          $('#detailHead .delta').hidden = false;
+          $('#detailHead .add').textContent = '+' + data.added;
+          $('#detailHead .del').textContent = '−' + data.removed;
+          content.innerHTML = codeHtml(data.patch, true);
+          return;
+        }
         const source = label(events[step]) + (data.patch ? ' · ' + t('Saved Codex patch') : '') + (revisions.length > 1 ? ' · ' + t('Step') + ' ' + (step + 1) : '');
         content.insertAdjacentHTML('beforeend', '<div class="review-source muted">' + source + editor + '</div>' +
           (data.patch ? codeHtml(data.patch, true) : '<p class="info muted">' + t('No patch was saved') + '</p>'));
@@ -1009,6 +1125,14 @@ async function navigate() {
   const [id, step, from, to] = route.split('/');
   $('.detail').classList.remove('full');
   if (!hosted && /^history-[a-f0-9-]{36}$/.test(id)) {
+    if (step === 'checkpoints') {
+      reviewMode = 'checkpoints';
+      reviewRange = undefined;
+      const range = Number(from) > 0 && Number(to) > 0 ? '/' + Number(from) + '/' + Number(to) : '';
+      const selected = new URLSearchParams(params).get('step');
+      await load(id, selected ? Number(selected) - 1 : undefined, false, '/checkpoints' + range);
+      return;
+    }
     reviewMode = step === 'changes' ? 'changes' : step ? 'process' : 'overview';
     reviewRange = reviewMode === 'changes' && from && to && Number(from) > 0 && Number(to) > Number(from) ? [Number(from) - 1, Number(to) - 1] : undefined;
     const target = reviewMode === 'changes' ? new URLSearchParams(params).get('step') : step;

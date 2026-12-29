@@ -1,15 +1,16 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "agent-replay",
-  "version": "0.2.1",
-  "description": "Review a local Codex task in the original conversation, with links to test output and code changes.",
+  "version": "0.3.0",
+  "description": "Review Codex tasks, save optional worktree checkpoints, compare changes and recover independent copies.",
   "license": "MIT",
   "repository": "https://github.com/simonguo/agent-replay",
   "extensions": {
     "com.openai": {
+      "hooks": "./hooks/hooks.json",
       "interface": {
         "displayName": "Agent Replay",
-        "shortDescription": "Review the tests and changes from a Codex task.",
+        "shortDescription": "Review tests, compare checkpoints and recover code.",
         "category": "Developer Tools"
       }
     }

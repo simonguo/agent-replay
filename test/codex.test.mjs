@@ -87,10 +87,15 @@ const failure = run(1, '# pass 0\n# fail 1');
 const pass = run(0, '# pass 1\n# fail 0');
 const change = { type: 'fileChange', status: 'completed', changes: [{ path: 'checkout.js' }] };
 
-function reviewFixture(t, turns) {
+function searchProject(t) {
   const cwd = fs.realpathSync(fs.mkdtempSync(path.join(process.env.REPLAY_TEST_ROOT || os.tmpdir(), 'codex-search-')));
   t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
   assert.equal(spawnSync('git', ['init', '-q'], { cwd }).status, 0);
+  return cwd;
+}
+
+function reviewFixture(t, turns) {
+  const cwd = searchProject(t);
   const task = { ...thread, cwd };
   const plugin = reviewTools(async (project, read) => read(async (method) => {
     if (method === 'thread/list') return { data: [task] };
@@ -166,4 +171,60 @@ test('only a confirmed rerun in the same directory and environment resolves a fa
   const session = historySession(thread, scope, [{ items: runs }]);
   assert.equal(reviewEvents(session.events).failures.length, 3);
   assert.equal(session.events.at(-1).passed, 2);
+});
+
+test('search cursors resume across tasks and older matching turns can be opened directly', async (t) => {
+  const workspace = searchProject(t);
+  const tasks = [0, 1, 2].map((id) => ({ ...thread, cwd: workspace, id: thread.id.slice(0, -1) + id }));
+  const plugin = reviewTools(async (cwd, read) => read(async (method, params) => {
+    if (method === 'thread/list') {
+      return params.cursor ? { data: tasks.slice(2) } : { data: tasks.slice(0, 2), nextCursor: 'older' };
+    }
+    if (method === 'thread/read') return { thread: tasks.find((item) => item.id === params.threadId) };
+    if (params.threadId === tasks[1].id && !params.cursor) return { data: [{ id: 'later', items: [pass] }], nextCursor: 'earlier' };
+    return { data: [{ id: 'old', items: [failure] }] };
+  }));
+  t.after(() => plugin.close());
+  const list = (cursor) => plugin.call('list_codex_tasks', { workspace, failed: true, cursor, limit: 1 });
+  const first = await list();
+  await assert.rejects(plugin.call('list_codex_tasks', { workspace, cursor: first.nextCursor }), /original project/);
+  const second = await list(first.nextCursor);
+  const third = await list(second.nextCursor);
+  assert.deepEqual([first, second, third].map((page) => page.items[0].id), tasks.map((task) => task.id));
+  assert.equal(third.nextCursor, undefined);
+  assert.equal(third.incomplete, false);
+  const { id, reviewCursor } = second.items[0];
+  assert.equal(reviewCursor, 'earlier');
+  const recent = await plugin.call('review_codex_task', { workspace, threadId: id });
+  assert.equal(recent.task.olderTurnsCursor, reviewCursor);
+  const older = await plugin.call('review_codex_task', { workspace, threadId: id, cursor: reviewCursor });
+  assert.equal(older.failureCount, 1);
+  assert.equal(older.task.olderTurnsCursor, undefined);
+});
+
+test('deep search resumes mid-task and links file and failure evidence on different pages', async (t) => {
+  const workspace = searchProject(t);
+  const task = { ...thread, cwd: workspace };
+  const plugin = reviewTools(async (cwd, read) => read(async (method, params) => {
+    if (method === 'thread/list') return { data: [task] };
+    if (method === 'thread/read') return { thread: task };
+    const page = Number(params.cursor ?? 0);
+    const data = Array.from({ length: params.limit }, (_, i) => ({ id: String(page * params.limit + i), items: [] }));
+    if (page === 1) data[0].items.push(change);
+    if (page === 30) data[0].items.push(failure);
+    return { data, nextCursor: page < 30 ? String(page + 1) : undefined };
+  }));
+  t.after(() => plugin.close());
+  const filters = { workspace, failed: true, query: 'checkout.js' };
+  const first = await plugin.call('list_codex_tasks', filters);
+  assert.equal(first.checked, 30);
+  assert.equal(first.items.length, 0);
+  assert.ok(first.nextCursor);
+  const second = await plugin.call('list_codex_tasks', { ...filters, cursor: first.nextCursor });
+  assert.equal(second.checked, 1);
+  assert.equal(second.incomplete, false);
+  const { id, reviewCursor, fileMatchCursor } = second.items[0];
+  const review = (cursor) => plugin.call('review_codex_task', { workspace, threadId: id, cursor });
+  assert.equal((await review(reviewCursor)).failureCount, 1);
+  assert.equal((await review(fileMatchCursor)).task.files[0].path, 'checkout.js');
 });

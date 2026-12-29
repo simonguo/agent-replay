@@ -37,10 +37,14 @@ export function codexHistory(workspace, worktree = workspace, outside = '/other-
     ] },
   ];
   const calls = [];
+  const hooks = ['userPromptSubmit', 'stop', 'interrupt'].map((eventName) => ({
+    pluginId: 'agent-replay@agent-replay-local', eventName, enabled: true, trustStatus: 'untrusted',
+  }));
   return {
-    threadId: threads[0].id, otherId: threads[1].id, outsideId: threads[2].id, patch, calls, turns,
+    threadId: threads[0].id, otherId: threads[1].id, outsideId: threads[2].id, patch, calls, turns, hooks,
     connect: async (cwd, read) => read(async (method, args) => {
       calls.push(method);
+      if (method === 'hooks/list') return { data: [{ hooks }] };
       if (method === 'thread/list') return { data: threads };
       if (method === 'thread/read') return { thread: threads.find((thread) => thread.id === args.threadId) };
       if (method === 'thread/turns/list') return {

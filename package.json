@@ -1,6 +1,6 @@
 {
   "name": "@simonguo/agent-replay",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Local Codex task review and snapshot recording for AI coding sessions",
   "type": "module",
   "bin": {
@@ -17,12 +17,14 @@
   "repository": "github:simonguo/agent-replay",
   "files": [
     "bin",
+    "hooks",
     "lib",
     "public",
     "skills",
     ".agents/plugins/marketplace.json",
     "plugin.json",
     "mcp.json",
+    "SECURITY.md",
     "docs/product-design.zh-CN.md",
     "README.zh-CN.md"
   ]

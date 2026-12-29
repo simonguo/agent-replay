@@ -181,11 +181,63 @@ nav .wrap {
 }
 [data-review='overview'] .panels,
 [data-review='overview'] .player,
+[data-review='checkpoints'] .event time,
+[data-review='checkpoints'] .player,
 [data-review='changes'] .player {
   display: none;
 }
+[data-review='checkpoints'] .panels,
 [data-review='changes'] .panels {
   margin-top: 0;
+}
+#checkpoints {
+  margin-bottom: 18px;
+  padding: 18px 20px;
+  overflow-wrap: anywhere;
+}
+#checkpoints .row {
+  gap: 10px;
+  flex-wrap: wrap;
+}
+#checkpoints p {
+  line-height: 1.55;
+  margin: 6px 0 0;
+  font-size: 12px;
+}
+.checkpoint-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  padding-top: 16px;
+  margin-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.checkpoint-pair label {
+  display: block;
+  min-width: 0;
+  font-weight: 600;
+}
+.checkpoint-pair select {
+  display: block;
+  appearance: auto;
+  margin: 8px 0;
+  width: 100%;
+  padding: 9px;
+  font-weight: 450;
+  font-size: 13px;
+}
+.checkpoint-pair button, #hookHint button {
+  color: var(--ink);
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+@media (max-width: 660px) {
+  .checkpoint-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #checkpoints { padding: 14px; }
+  #reviewTabs { gap: 12px; }
 }
 #reviewSummary {
   padding: clamp(16px, 3vw, 36px);
