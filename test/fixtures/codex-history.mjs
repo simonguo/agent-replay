@@ -38,7 +38,7 @@ export function codexHistory(workspace, worktree = workspace, outside = '/other-
   ];
   const calls = [];
   return {
-    threadId: threads[0].id, otherId: threads[1].id, outsideId: threads[2].id, patch, calls,
+    threadId: threads[0].id, otherId: threads[1].id, outsideId: threads[2].id, patch, calls, turns,
     connect: async (cwd, read) => read(async (method, args) => {
       calls.push(method);
       if (method === 'thread/list') return { data: threads };

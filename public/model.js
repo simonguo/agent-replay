@@ -13,7 +13,7 @@ export function analyze(events) {
     usage,
     passed;
   events.forEach((e, i) => {
-    if (e.type === 'edit') {
+    if (isCompletedEdit(e)) {
       lastEdit = i;
       if (!files.has(e.name)) files.set(e.name, []);
       files.get(e.name).push(i);
@@ -22,14 +22,14 @@ export function analyze(events) {
     }
     if (e.cmd) {
       commands.push(i);
-      const key = e.cmd.trim();
-      if (seen.has(key)) {
+      const key = 'commandKey' in e ? e.commandKey : e.cmd.trim();
+      if (key && seen.has(key)) {
         repeats.push(i);
         if (seen.get(key) > lastEdit) unchanged.push(i);
       }
-      seen.set(key, i);
+      if (key) seen.set(key, i);
     }
-    if (e.exit || e.type === 'error') errors.push(i);
+    if (e.type === 'error' || eventResult(e) === 'failed') errors.push(i);
     if (e.type === 'test') {
       tests.push(i);
       passed = (e.hasCounts ?? !!(e.passed || e.failed)) ? e.passed : undefined;
@@ -47,11 +47,15 @@ export function candidates(events, index) {
     result = [];
   for (let i = index - 1; i >= 0; i--) {
     const event = events[i];
-    if (sameCommand(error, event) && event.exit === 0) break;
-    if (event.type === 'edit')
+    if (sameCommand(error, event) && eventResult(event) === 'passed') break;
+    if (isCompletedEdit(event))
       result.push({ index: i, match: (error.output || '').includes(event.name) });
   }
   return result.sort((a, b) => Number(b.match) - Number(a.match));
+}
+
+export function isCompletedEdit(event) {
+  return event.type === 'edit' && (event.status == null || event.status === 'completed');
 }
 
 export function sameCommand(a, b) {
@@ -62,13 +66,19 @@ export function sameCommand(a, b) {
 
 export function testResult(event) {
   if (!event || event.type !== 'test') return 'unrecorded';
-  if (commandResult(event) === 'failed' || event.failed > 0) return 'failed';
-  if (event.exit === 0) return 'passed';
+  const result = commandResult(event);
+  if (result === 'failed' || event.failed > 0) return 'failed';
+  if (result === 'passed' && event.passed > 0) return 'passed';
   return 'unknown';
+}
+
+export function eventResult(event) {
+  return event.type === 'test' ? testResult(event) : commandResult(event);
 }
 
 export function commandResult(event) {
   if (event.status === 'failed' || Number.isInteger(event.exit) && event.exit !== 0) return 'failed';
+  if (event.status && event.status !== 'completed') return 'unknown';
   return event.exit === 0 ? 'passed' : 'unknown';
 }
 
@@ -103,5 +113,8 @@ export function reviewEvents(events) {
     }
   }
   const focus = failures.findLast((failure) => failure.after === undefined) || failures.at(-1);
-  return { lastTest, failures, focus };
+  const edits = events.filter(isCompletedEdit);
+  const afterFailure = focus ? events.slice(focus.index + 1, focus.after).filter(isCompletedEdit) : [];
+  const canCompare = focus?.after !== undefined && afterFailure.some((edit) => edit.hasPatch ?? !!edit.patch);
+  return { lastTest, failures, focus, edits, afterFailure, canCompare };
 }

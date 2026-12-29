@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "agent-replay",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Review a local Codex task in the original conversation, with links to test output and code changes.",
   "license": "MIT",
   "repository": "https://github.com/simonguo/agent-replay",

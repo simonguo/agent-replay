@@ -120,23 +120,61 @@ try {
     const result = await review.call('review_codex_task', { workspace: project, threadId: fixture.threadId, current: true });
     for (const width of [1280, 375]) {
       const detail = await browser.newPage({ locale: 'zh-CN', viewport: { width, height: 900 } });
+      detail.setDefaultTimeout(7000);
       detail.on('pageerror', (error) => errors.push(error.message));
+      await detail.addInitScript(() => {
+        navigator.clipboard.writeText = async (text) => { window.copiedLink = text; };
+      });
       await detail.goto(result.links.overview);
       await detail.locator('#reviewSummary').waitFor();
       assert.match(await detail.locator('#reviewSummary').innerText(), /任务已完成.*测试通过/s);
       assert.equal(await detail.locator('#restore').isVisible(), false);
       assert.equal(await detail.locator('.player').isVisible(), false);
+      await detail.click('#share');
+      assert.equal(await detail.evaluate(() => window.copiedLink), result.links.overview);
       await detail.getByRole('link', { name: '查看失败输出' }).click();
       await detail.locator('#content pre').first().waitFor();
       assert.match(await detail.locator('#content pre').first().innerText(), /98 !== 97\.2/);
+      if (width === 1280) {
+        await detail.click('#play');
+        await detail.waitForSelector('.event.active[data-go="2"]');
+        await detail.click('#play');
+        await detail.keyboard.press('ArrowLeft');
+        await detail.waitForSelector('.event.active[data-go="1"]');
+        const bar = await detail.locator('#scrub').boundingBox();
+        await detail.mouse.click(bar.x + bar.width * 0.6, bar.y + 5);
+        await detail.waitForSelector('.event.active[data-go="3"]');
+        await detail.click('.event[data-go="1"]');
+      }
       await detail.getByRole('link', { name: '对比这段改动' }).click();
       await detail.waitForFunction(() => document.querySelectorAll('#content .line.plus').length === 2);
       assert.equal(await detail.locator('#feed .event').count(), 1);
+      assert.equal(await detail.innerText('#detailHead .delta'), '+2 −2');
+      await detail.click('#share');
+      assert.equal(await detail.evaluate(() => window.copiedLink), result.failure.compareUrl + '?step=4');
+      await detail.goto(await detail.evaluate(() => window.copiedLink));
+      await detail.waitForFunction(() => document.querySelectorAll('#content .line.plus').length === 2);
       assert.match(await detail.locator('#content').innerText(), /price = 97.2/);
       assert.match(await detail.getByRole('link', { name: '在 VS Code 打开当前文件' }).getAttribute('href'), /^vscode:\/\/file\//);
       assert.equal(await detail.evaluate(() => document.documentElement.scrollWidth), width);
       await detail.close();
     }
+    const items = fixture.turns[0].items;
+    items.at(-1).aggregatedOutput = '# tests 0\n# pass 0\n# fail 0';
+    const pending = await review.call('review_codex_task', { workspace: project, threadId: fixture.threadId, current: true });
+    const pendingPage = await browser.newPage({ locale: 'zh-CN', viewport: { width: 320, height: 900 } });
+    pendingPage.on('pageerror', (error) => errors.push(error.message));
+    await pendingPage.goto(pending.links.overview);
+    const summary = await pendingPage.innerText('#reviewSummary');
+    assert.match(summary, /命令成功.*测试结果未知.*未记录同一测试再次通过.*失败后的改动.*checkout.js/s);
+    assert.equal(await pendingPage.evaluate(() => document.documentElement.scrollWidth), 320);
+    await pendingPage.goto(new URL(pending.links.overview).origin + '/#history-00000000-0000-0000-0000-000000000000');
+    await pendingPage.waitForSelector('#unavailable');
+    assert.equal(await pendingPage.locator('main').isVisible(), false);
+    await pendingPage.reload();
+    await pendingPage.waitForSelector('#unavailable');
+    assert.match(await pendingPage.innerText('#unavailable'), /复盘链接已过期/);
+    await pendingPage.close();
   } finally {
     review.close();
   }

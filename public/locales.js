@@ -27,7 +27,13 @@ export const messages = {
   'Compare the edits': { zh: '对比这段改动', ja: 'この変更を比較', es: 'Comparar estos cambios' },
   'Between failure and pass': { zh: '失败到通过之间', ja: '失敗から成功まで', es: 'Entre el fallo y el éxito' },
   'Changes between the two runs': { zh: '两次测试之间的改动', ja: '2 回の実行間の変更', es: 'Cambios entre las dos ejecuciones' },
-  'Times show turn starts': { zh: '时间为轮次开始时间', ja: '時刻はターンの開始時刻', es: 'Horas de inicio de cada turno' },
+  'Playback follows steps. Times show turn starts.': { zh: '按步骤回放，列表时间为每轮开始时间', ja: 'ステップ順に再生。時刻は各ターンの開始時刻です。', es: 'Reproducción por pasos. Las horas indican el inicio de cada turno.' },
+  'Changes after failure': { zh: '失败后的改动', ja: '失敗後の変更', es: 'Cambios tras el fallo' },
+  'This review link expired. Ask Codex to review the task again for a new link.': {
+    zh: '复盘链接已过期。请回到 Codex 原对话，发送「重新复盘这次任务，生成新链接」。',
+    ja: 'リンクの有効期限が切れました。元の Codex チャットでタスクの再確認とリンクの再発行を依頼してください。',
+    es: 'Este enlace ha caducado. Pide a Codex que revise de nuevo la tarea para obtener otro enlace.',
+  },
   'View failed test': { zh: '查看失败输出', ja: '失敗したテストを見る', es: 'Ver prueba fallida' },
   'View output': { zh: '查看原始输出', ja: '出力を見る', es: 'Ver salida' },
   'View code changes': { zh: '查看代码变更', ja: 'コードの変更を見る', es: 'Ver cambios de código' },
@@ -97,10 +103,10 @@ export const messages = {
     ja: 'ダークモード',
     es: 'Modo oscuro',
   },
-  'Copy link to step': {
-    zh: '复制步骤链接',
-    ja: 'このステップへのリンクをコピー',
-    es: 'Copiar enlace al paso',
+  'Copy link': {
+    zh: '复制链接',
+    ja: 'リンクをコピー',
+    es: 'Copiar enlace',
   },
   'Link copied': {
     zh: '链接已复制',

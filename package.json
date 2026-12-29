@@ -1,6 +1,6 @@
 {
   "name": "@simonguo/agent-replay",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Local Codex task review and snapshot recording for AI coding sessions",
   "type": "module",
   "bin": {

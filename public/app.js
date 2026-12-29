@@ -1,5 +1,5 @@
 import icons from './icons.js';
-import { analyze, candidates, commandResult, evidenceExcerpt, reviewEvents, sameCommand, testResult } from './model.js';
+import { analyze, candidates, commandResult, eventResult, evidenceExcerpt, isCompletedEdit, reviewEvents, sameCommand, testResult } from './model.js';
 
 const $ = (s) => document.querySelector(s);
 import { languages, translate, detect } from './locales.js';
@@ -71,13 +71,17 @@ async function api(url, method = 'GET') {
     headers: method === 'POST' ? { 'X-Replay-Token': token } : {},
   });
   const data = await response.json();
-  if (!response.ok) throw Error(data.error);
+  if (!response.ok) {
+    const error = new Error(data.error);
+    error.status = response.status;
+    throw error;
+  }
   return data;
 }
 function modal(title, content) {
   pause();
   menu.hidden = true;
-  $('h2').textContent = title;
+  $('#modal-title').textContent = title;
   $('#dialogContent').innerHTML = content;
   dialog.showModal();
   dialog.scrollTop = 0;
@@ -131,14 +135,17 @@ setTheme(
     ? localStorage.getItem('ar.theme') === 'dark'
     : matchMedia('(prefers-color-scheme: dark)').matches,
 );
-button('#share', 'arrow-up-right', t('Copy link to step'), async () => {
+button('#share', 'arrow-up-right', t('Copy link'), async () => {
   const link = new URL(location.href);
-  link.hash = session.id + '/' + (index + 1);
+  if (reviewMode === 'changes') {
+    const route = link.hash.split('?')[0];
+    link.hash = index < 0 ? route : route + '?step=' + (index + 1);
+  } else if (reviewMode !== 'overview') link.hash = session.id + '/' + (index + 1);
   try {
     await navigator.clipboard.writeText(link.href);
     toast(hosted ? t('Link copied') : t('Local link copied. It opens on this machine only.'));
   } catch {
-    modal(t('Copy link to step'), '<pre>' + esc(link.href) + '</pre>');
+    modal(t('Copy link'), '<pre>' + esc(link.href) + '</pre>');
   }
 });
 $('#github').hidden = !hosted;
@@ -170,7 +177,7 @@ button(
       items
         .map(
           (item) =>
-            `<button data-session="${item.id}"><span class="grow truncate">${esc(item.title)}<small>${esc(item.project)} · ${item.id === 'demo' ? t('Demo') : new Date(item.started).toLocaleString(lang)}</small></span>${item.id === session.id ? icon('check') : ''}</button>`,
+            `<button data-session="${item.id}"><span class="grow truncate">${esc(item.title)}<small>${esc(item.project)} · ${item.id === 'demo' ? t('Demo') : new Date(item.started).toLocaleString(lang)}</small></span>${item.id === session?.id ? icon('check') : ''}</button>`,
         )
         .join(''),
     );
@@ -255,7 +262,17 @@ let loadId = 0,
   refreshTimer,
   visible = [];
 function shownChange(event, i) {
-  return event.type === 'edit' && (!reviewRange || i > reviewRange[0] && i < reviewRange[1] && event.status === 'completed');
+  return isCompletedEdit(event) && (!reviewRange || i > reviewRange[0] && i < reviewRange[1]);
+}
+function expiredReview() {
+  pause();
+  request++;
+  session = undefined;
+  dialog.close();
+  $('main').hidden = true;
+  $('#share').hidden = true;
+  $('#unavailable').hidden = false;
+  $('#unavailable').textContent = t('This review link expired. Ask Codex to review the task again for a new link.');
 }
 async function load(id, wanted, refresh = false) {
   const serial = ++loadId;
@@ -265,13 +282,18 @@ async function load(id, wanted, refresh = false) {
   try {
     next = await api('/' + id);
   } catch (error) {
-    if (refresh && serial === loadId) {
+    if (serial !== loadId) return;
+    if (id.startsWith('history-') && error.status === 404) return expiredReview();
+    if (refresh) {
       refreshTimer = setTimeout(() => load(id, null, true), 4000);
       return;
     }
     throw error;
   }
   if (serial !== loadId) return;
+  $('main').hidden = false;
+  $('#share').hidden = false;
+  $('#unavailable').hidden = true;
   if (next.running) refreshTimer = setTimeout(() => load(id, null, true), 2000);
   if (refresh && next.running && next.events.length === events.length) return;
   const follow = refresh && index === events.length - 1 && !dialog.open && !filter && !$('#query').value;
@@ -309,8 +331,8 @@ async function load(id, wanted, refresh = false) {
     .filter(([, text]) => text)
     .map(([name, text]) => `<span>${icon(name, 15)}${esc(text)}</span>`)
     .join('');
-  $('#duration').textContent = time(session.duration);
-  scrub.setAttribute('aria-valuemax', session.duration);
+  $('#duration').textContent = session.timing === 'turn' ? events.length : time(session.duration);
+  scrub.setAttribute('aria-valuemax', timelineEnd());
   const metrics = [
     ['files', 'files', 'edit', stats.files.size, t('files changed')],
     ['commands', 'terminal', 'command', stats.commands.length, t('commands')],
@@ -341,13 +363,13 @@ async function load(id, wanted, refresh = false) {
   draw();
   feed();
   const start =
-    Number.isInteger(wanted) && events[wanted]
+    Number.isInteger(wanted) && events[wanted] && (reviewMode !== 'changes' || visible.includes(wanted))
       ? wanted
       : session.running
         ? events.length - 1
         : id === 'demo'
           ? events.findIndex((e) => e.name === 'src/lib/checkout.ts')
-          : reviewMode === 'changes' ? (visible[0] ?? 0) : 0;
+          : visible[0] ?? 0;
   if (reviewMode === 'changes' && !visible.length) {
     request++;
     $('#detailHead').textContent = t('Changes');
@@ -362,7 +384,7 @@ async function load(id, wanted, refresh = false) {
 }
 
 function kind(e) {
-  return e.exit || e.status === 'failed' || testResult(e) === 'failed' ? 'error' : e.type;
+  return eventResult(e) === 'failed' ? 'error' : e.type;
 }
 function label(e) {
   if (session.history && e.type === 'edit') {
@@ -371,7 +393,10 @@ function label(e) {
   }
   if (e.type === 'edit')
     return !e.after ? t('Deleted file') : !e.before ? t('Created file') : t('Edited file');
-  if (e.type === 'test') return t({ failed: 'Tests failed', passed: 'Tests passed', unknown: 'Test outcome unavailable' }[testResult(e)]);
+  if (e.type === 'test') {
+    if (!e.hasCounts && !e.failed && !e.passed && commandResult(e) === 'failed') return t('Command failed');
+    return t({ failed: 'Tests failed', passed: 'Tests passed', unknown: 'Test outcome unavailable' }[testResult(e)]);
+  }
   if (e.cmd) return kind(e) === 'error' ? t('Command failed') : t('Ran command');
   if (e.start) return t('Session started');
   if (e.role === 'user') return t('User message');
@@ -384,6 +409,25 @@ function label(e) {
 function reviewLink(route, label, style = 'button') {
   return '<a class="' + style + '" href="#' + session.id + route + '">' + esc(label) + '</a>';
 }
+function exitLabel(event) {
+  return event.exit == null ? t('Unknown exit status') : t('Exit') + ' ' + Number(event.exit);
+}
+function testSummary(event) {
+  if (!event) return t('No test recorded');
+  const parts = [];
+  if (testResult(event) === 'unknown' && commandResult(event) === 'passed') parts.push(t('Command succeeded'));
+  parts.push(label(event), exitLabel(event), '<code>' + esc(event.cmd) + '</code>');
+  if (event.hasCounts) parts.push(event.passed + t(' passed'), event.failed + t(' failed'));
+  return parts.join(' · ');
+}
+function lastCommandLink() {
+  const index = events.findLastIndex((event) => event.cmd);
+  if (index < 0) return '';
+  const event = events[index];
+  const result = commandResult(event);
+  const status = { failed: 'Command failed', passed: 'Command succeeded', unknown: 'Ran command' }[result];
+  return reviewLink('/' + (index + 1), t(status) + ' · ' + exitLabel(event));
+}
 function renderReview() {
   const mode = session.history ? reviewMode || 'overview' : '';
   $('main').dataset.review = mode;
@@ -392,38 +436,35 @@ function renderReview() {
   $('#allEvents').hidden = mode !== 'process';
   $('#filter').hidden = mode === 'changes';
   if (!mode) return;
-  const tests = reviewEvents(events);
-  const status = t({ completed: 'Task completed', interrupted: 'Task interrupted', failed: 'Task failed', inProgress: 'Task in progress' }[session.status] || 'Task status unavailable');
-  const latest = events[tests.lastTest?.index];
-  const lastCommand = !latest && events.findLastIndex((event) => event.cmd);
-  const latestLabel = latest ? label(latest) : t('No test recorded');
-  const files = new Set(events.filter((event) => event.type === 'edit' && event.status === 'completed').map((event) => event.name));
-  const failure = tests.focus;
-  const failed = failure && events[failure.index];
-  const passed = failure?.after !== undefined && events[failure.after];
-  const edits = passed ? events.slice(failure.index + 1, failure.after).filter((event) => event.type === 'edit' && event.hasPatch && event.status === 'completed') : [];
-  const between = edits.length > 0;
-  const route = between ? '/changes/' + (failure.index + 1) + '/' + (failure.after + 1) : failed ? '/' + (failure.index + 1) : files.size ? '/changes' : '/process';
-  const primary = between ? 'Compare the edits' : failed ? 'View failed test' : files.size ? 'View code changes' : 'View process';
   const subsection = reviewMode === 'changes' && reviewRange ? t('Between failure and pass') :
-    reviewMode === 'process' && session.timing === 'turn' ? t('Times show turn starts') : '';
+    reviewMode === 'process' && session.timing === 'turn' ? t('Playback follows steps. Times show turn starts.') : '';
   $('#reviewTabs').innerHTML = [
     ['', 'overview', 'Overview'], ['/changes', 'changes', 'Changes'], ['/process', 'process', 'Process'],
   ].map(([url, key, title]) => '<a href="#' + session.id + url + '"' + (mode === key ? ' aria-current="page"' : '') + '>' + t(title) + '</a>').join('') +
   (subsection ? '<span class="muted review-caption">' + subsection + '</span>' : '');
   if (mode !== 'overview') return;
+  const tests = reviewEvents(events);
+  const status = t({ completed: 'Task completed', interrupted: 'Task interrupted', failed: 'Task failed', inProgress: 'Task in progress' }[session.status] || 'Task status unavailable');
+  const latest = events[tests.lastTest?.index];
+  const files = new Set(tests.edits.map((event) => event.name));
+  const failure = tests.focus;
+  const failed = failure && events[failure.index];
+  const passed = failure?.after !== undefined && events[failure.after];
+  const edits = [...new Set(tests.afterFailure.map((event) => event.name))];
+  const between = tests.canCompare;
+  const route = between ? '/changes/' + (failure.index + 1) + '/' + (failure.after + 1) : failed ? '/' + (failure.index + 1) : files.size ? '/changes' : '/process';
+  const primary = between ? 'Compare the edits' : failed ? 'View failed test' : files.size ? 'View code changes' : 'View process';
   const failureRows = failed ? '<h2>' + t(passed ? 'Test failed, then passed' : 'Failed test has no successful rerun on record') + '</h2>' +
-    '<div class="review-evidence"><div><b>' + t('Tests failed') + '</b><code>' + esc(failed.cmd) + '</code>' +
+    '<div class="review-evidence"><div><b>' + label(failed) + '</b><code>' + esc(failed.cmd) + '</code>' +
     (failed.output ? '<pre>' + esc(evidenceExcerpt(failed.output)) + '</pre>' : '') + '</div>' +
-    reviewLink('/' + (failure.index + 1), t('View failed test')) + '</div>' +
-    (between ? '<div class="review-evidence"><div><b>' + t('Changes between the two runs') + '</b><code>' +
-    esc([...new Set(edits.map((event) => event.name))].slice(0, 3).join(', ')) + '</code></div></div>' : '') +
+    (between ? reviewLink('/' + (failure.index + 1), t('View failed test')) : '') + '</div>' +
+    (edits.length ? '<div class="review-evidence"><div><b>' + t(passed ? 'Changes between the two runs' : 'Changes after failure') + '</b><code>' +
+    esc(edits.slice(0, 3).join(', ')) + '</code></div>' + (between ? '' : reviewLink('/changes', t('View code changes'))) + '</div>' : '') +
     (passed ? '<div class="review-evidence"><div><b>' + t('Next successful run') + '</b><code>' + esc(passed.cmd) + '</code></div>' +
     reviewLink('/' + (failure.after + 1), t('View output')) + '</div>' : '') : '';
-  $('#reviewSummary').innerHTML = '<div class="review-outcome"><div><h2>' + status + '</h2><p>' + latestLabel +
-    (latest ? ' · <code>' + esc(latest.cmd) + '</code>' + (latest.hasCounts ? ' · ' + latest.passed + t(' passed') + ' · ' + latest.failed + t(' failed') : '') : '') +
-    '</p></div>' + reviewLink(route, t(primary), 'button dark') + '</div>' + failureRows +
-    (!latest && lastCommand >= 0 ? reviewLink('/' + (lastCommand + 1), t({ failed: 'Command failed', passed: 'Command succeeded', unknown: 'Unknown exit status' }[commandResult(events[lastCommand])])) : '') +
+  $('#reviewSummary').innerHTML = '<div class="review-outcome"><div><h2>' + status + '</h2><p>' +
+    testSummary(latest) + '</p></div>' + reviewLink(route, t(primary), 'button dark') + '</div>' + failureRows +
+    (latest ? '' : lastCommandLink()) +
     '<div class="review-foot muted">' + files.size + ' ' + t('files changed') + ' · ' + t('Saved Codex records · no source snapshot') +
     (session.truncated ? ' · ' + t('Showing recent turns only') : '') + '</div>';
 }
@@ -444,7 +485,7 @@ function feed() {
           if (!shownChange(e, i) || files.has(e.name)) return '';
           files.add(e.name);
         }
-        if (session.history && reviewMode === 'process' && !showAllEvents && !q && !filter && i !== index && e.type === 'command' && !e.exit) return '';
+        if (session.history && reviewMode === 'process' && !showAllEvents && !q && !filter && i !== index && e.type === 'command' && commandResult(e) === 'passed') return '';
         if (
           filter &&
           !(filter === 'command' ? e.cmd : filter === 'error' ? kind(e) === 'error' : e.type === filter)
@@ -463,13 +504,27 @@ function feed() {
   updateSteps();
   if (visible.length && index >= 0 && !visible.includes(index) && !playing) select(visible[0]);
 }
-function select(i, at = events[i]?.at) {
+// Codex only dates whole turns. Use the event order for playback and seeking.
+function timelineEnd() {
+  return session.timing === 'turn' ? events.length - 1 : session.duration;
+}
+function eventPosition(i) {
+  return session.timing === 'turn' ? i : events[i].at;
+}
+function eventAt(at) {
+  if (session.timing === 'turn') return Math.floor(at);
+  return Math.max(0, events.findLastIndex((e) => e.at <= at));
+}
+function positionLabel(at) {
+  return session.timing === 'turn' ? t('Step') + ' ' + (Math.floor(at) + 1) : time(at);
+}
+function select(i, at = eventPosition(i)) {
   position = at;
-  $('#elapsed').textContent = time(position);
-  const ratio = position / (session.duration || 1);
+  $('#elapsed').textContent = positionLabel(position);
+  const ratio = position / (timelineEnd() || 1);
   $('#marker').style.left = ratio * 100 + '%';
   scrub.setAttribute('aria-valuenow', position);
-  scrub.setAttribute('aria-valuetext', time(position));
+  scrub.setAttribute('aria-valuetext', positionLabel(position));
   if (index === i) return;
   const old = $('.event.active');
   old?.classList.remove('active');
@@ -492,13 +547,7 @@ function select(i, at = events[i]?.at) {
   detail();
 }
 function seek(at) {
-  select(
-    Math.max(
-      0,
-      events.findLastIndex((e) => e.at <= at),
-    ),
-    at,
-  );
+  select(eventAt(at), at);
 }
 function updateSteps() {
   $('#prev').disabled = !visible.length || index <= visible[0];
@@ -518,9 +567,9 @@ function clearFilters() {
 }
 function tick(now) {
   if (!playing) return;
-  seek(Math.min(session.duration, position + ((now - last) * Number($('#speed').value)) / 1000));
+  seek(Math.min(timelineEnd(), position + ((now - last) * Number($('#speed').value)) / 1000));
   last = now;
-  if (position >= session.duration) pause();
+  if (position >= timelineEnd()) pause();
   else frame = requestAnimationFrame(tick);
 }
 function pause() {
@@ -528,9 +577,14 @@ function pause() {
   cancelAnimationFrame(frame);
   button('#play', 'play', t('Play'), play);
 }
-function play() {
+function preparePlayback() {
+  if (session.history && !showAllEvents) $('#allEvents').click();
   clearFilters();
-  if (position >= session.duration) select(0);
+}
+function play() {
+  if (reviewMode && reviewMode !== 'process') return;
+  preparePlayback();
+  if (position >= timelineEnd()) select(0);
   playing = true;
   last = performance.now();
   button('#play', 'pause', t('Pause'), pause);
@@ -547,10 +601,10 @@ function draw() {
   const ctx = c.getContext('2d');
   ctx.scale(dpr, dpr);
   const style = getComputedStyle(document.documentElement);
-  const duration = session.duration || 1;
+  const duration = timelineEnd() || 1;
   const bins = Math.max(1, Math.floor(w / 5));
-  const peaks = events.map((e) => ({
-    x: (e.at / duration) * bins,
+  const peaks = events.map((e, i) => ({
+    x: (eventPosition(i) / duration) * bins,
     c: style.getPropertyValue('--' + kind(e)),
     size: e.type === 'note' || e.type === 'usage' ? 0.4 : e.exit ? 1 : e.type === 'edit' ? 0.94 : 0.8,
   }));
@@ -571,11 +625,15 @@ function draw() {
     ctx.fill();
   }
   const divisions = Math.min(Math.max(2, Math.floor(w / 95)), Math.max(2, Math.ceil(duration)));
-  const gap =
+  const gap = session.timing === 'turn' ? Math.ceil(duration / divisions) :
     duration < 10
       ? duration / Math.max(2, Math.floor(w / 100))
       : Math.ceil(duration / divisions / (duration >= 600 ? 60 : 1)) * (duration >= 600 ? 60 : 1);
-  const tickLabel = (v) => time(v);
+  const tickLabel = (v) => session.timing === 'turn' ? v + 1 : time(v);
+  if (session.timing === 'turn' && events.length === 1) {
+    $('#ticks').innerHTML = '<span style="left:0">1</span>';
+    return;
+  }
   let labels = '';
   for (let n = 0; n < duration - gap * 0.52; n += gap)
     labels += `<span style="left:${(n / duration) * 100}%">${tickLabel(n)}</span>`;
@@ -592,18 +650,22 @@ function cursor(e) {
   const rect = scrub.getBoundingClientRect();
   return Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
 }
+function cursorPosition(ratio) {
+  const at = ratio * timelineEnd();
+  return session.timing === 'turn' ? Math.round(at) : at;
+}
 scrub.onpointerdown = (e) => {
   pause();
-  clearFilters();
+  preparePlayback();
   scrub.setPointerCapture(e.pointerId);
-  seek(cursor(e) * session.duration);
+  seek(cursorPosition(cursor(e)));
 };
 scrub.onpointermove = (e) => {
   const ratio = cursor(e);
   $('#hover').style.cssText = 'display:block;left:' + ratio * 100 + '%';
-  const at = ratio * session.duration;
-  const nearest = events.findLast((e) => e.at <= at);
-  $('#hover').textContent = time(at) + (nearest ? ' · ' + label(nearest) : '');
+  const at = cursorPosition(ratio);
+  const nearest = events[eventAt(at)];
+  $('#hover').textContent = positionLabel(at) + (nearest ? ' · ' + label(nearest) : '');
   $('#hover').style.left =
     Math.max(
       0,
@@ -612,7 +674,7 @@ scrub.onpointermove = (e) => {
         ratio * scrub.clientWidth - $('#hover').offsetWidth / 2,
       ),
     ) + 'px';
-  if (scrub.hasPointerCapture(e.pointerId)) seek(ratio * session.duration);
+  if (scrub.hasPointerCapture(e.pointerId)) seek(at);
 };
 scrub.onpointerleave = () => ($('#hover').style.display = 'none');
 
@@ -667,18 +729,21 @@ function link(i, desc = '') {
 }
 function suspects(i) {
   const items = candidates(events, i);
-  const previous = events.findLastIndex((e, n) => n < i && sameCommand(e, events[i]) && e.exit === 0 && testResult(e) !== 'failed');
-  const next = events.findIndex((e, n) => n > i && sameCommand(e, events[i]) && e.exit === 0 && testResult(e) !== 'failed');
+  const successful = (e) => sameCommand(e, events[i]) && eventResult(e) === 'passed';
+  const previous = events.findLastIndex((e, n) => n < i && successful(e));
+  const next = events.findIndex((e, n) => n > i && successful(e));
   const changes =
     next < 0
       ? ''
       : events
           .slice(i + 1, next)
-          .map((e, j) => (e.type === 'edit' ? link(i + 1 + j) : ''))
+          .map((e, j) => (isCompletedEdit(e) ? link(i + 1 + j) : ''))
           .join('');
   const baseline = session.history && previous >= 0 ? '<h3>' + t('Previous successful run') + '</h3>' + link(previous) : '';
   let recovery = next < 0 ? '' : `<h3>${t('Next successful run')}</h3>${changes}${link(next)}`;
-  if (session.history && changes) recovery += reviewLink('/changes/' + (i + 1) + '/' + (next + 1), t('Compare the edits'));
+  if (session.history && next >= 0 && events.slice(i + 1, next).some((e) => isCompletedEdit(e) && e.hasPatch)) {
+    recovery += reviewLink('/changes/' + (i + 1) + '/' + (next + 1), t('Compare the edits'));
+  }
   if (session.history && next < 0 && events[i].type === 'test') recovery = '<p>' + t('Failed test has no successful rerun on record') + '</p>';
   return (
     `<h3>${t('Possible causes')}</h3><p>${t('Edits since this command last succeeded or recording began. Paths in the output are clues, not proof.')}</p>` +
@@ -692,11 +757,21 @@ async function detail() {
     e = events[i],
     serial = ++request;
   const isEdit = e.type === 'edit';
+  const revisions = isEdit && reviewMode === 'changes'
+    ? events.flatMap((event, n) => shownChange(event, n) && event.name === e.name ? [n] : [])
+    : [i];
+  let added = 0, removed = 0;
+  if (isEdit) {
+    for (const step of revisions) {
+      added += events[step].added;
+      removed += events[step].removed;
+    }
+  }
   const full = $('.detail').classList.contains('full');
   const mode = session.history || view === 'diff';
   $('#detailHead').innerHTML =
     (isEdit
-      ? `<div class="row filename" title="${esc(e.name)}">${e.name.endsWith('.ts') ? '<span class="ts">TS</span>' : colored('file-pen-line', 'edit')}<span class="truncate">${esc(e.name)}</span></div><span class="delta"><span class="add">+${e.added}</span> <span class="del">−${e.removed}</span></span><div class="grow"></div><div class="toggle"><button data-view="diff" class="${mode ? 'on' : ''}">${t('Diff')}</button><button data-view="code" class="${mode ? '' : 'on'}">${t('Code')}</button></div>`
+      ? `<div class="row filename" title="${esc(e.name)}">${e.name.endsWith('.ts') ? '<span class="ts">TS</span>' : colored('file-pen-line', 'edit')}<span class="truncate">${esc(e.name)}</span></div><span class="delta"><span class="add">+${added}</span> <span class="del">−${removed}</span></span><div class="grow"></div><div class="toggle"><button data-view="diff" class="${mode ? 'on' : ''}">${t('Diff')}</button><button data-view="code" class="${mode ? '' : 'on'}">${t('Code')}</button></div>`
       : `${colored(types[kind(e)][0], kind(e))}<strong class="grow">${label(e)}</strong><small class="muted">${time(e.at)}</small>`) +
     '<button id="expand" class="icon"></button>';
   button('#expand', full ? 'minimize-2' : 'maximize-2', full ? t('Exit full view') : t('Expand'), () => {
@@ -709,12 +784,20 @@ async function detail() {
   if (isEdit) {
     content.textContent = '';
     if (session.history) {
-      const revisions = reviewMode === 'changes' ? events.flatMap((event, n) => shownChange(event, n) && event.name === e.name ? [n] : []) : [i];
+      $('.delta').hidden = revisions.some((step) => !events[step].hasPatch);
+      if (revisions.length > 1) $('.delta').title = t('Across all recorded edits');
       for (const [revision, step] of revisions.entries()) {
-        const data = await api('/' + session.id + '/detail/' + step);
+        let data;
+        try {
+          data = await api('/' + session.id + '/detail/' + step);
+        } catch (error) {
+          if (serial !== request) return;
+          if (error.status === 404) return expiredReview();
+          throw error;
+        }
         if (serial !== request) return;
         const editor = revision === 0 && data.editor?.startsWith('vscode://file/') ? '<a class="button" href="' + esc(data.editor) + '">' + t('Open current file in VS Code') + '</a>' : '';
-        const source = label(events[step]) + ' · ' + t('Saved Codex patch') + (revisions.length > 1 ? ' · ' + t('Step') + ' ' + (step + 1) : '');
+        const source = label(events[step]) + (data.patch ? ' · ' + t('Saved Codex patch') : '') + (revisions.length > 1 ? ' · ' + t('Step') + ' ' + (step + 1) : '');
         content.insertAdjacentHTML('beforeend', '<div class="review-source muted">' + source + editor + '</div>' +
           (data.patch ? codeHtml(data.patch, true) : '<p class="info muted">' + t('No patch was saved') + '</p>'));
       }
@@ -726,7 +809,7 @@ async function detail() {
       (!mode && !e.after ? `<div class="hunk">${t('Deleted · previous contents')}</div>` : '') +
       codeHtml(mode ? data.patch : data.code, mode);
   } else {
-    const exit = e.exit == null ? t('Unknown exit status') : t('Exit') + ' ' + Number(e.exit);
+    const exit = exitLabel(e);
     const result = e.cmd
       ? `<div class="row">${colored(kind(e) === 'error' ? 'circle-x' : 'terminal', kind(e))} &nbsp; ${exit} ${e.duration != null ? ' · ' + e.duration.toFixed(2) + 's' : ''} ${e.type === 'test' && (e.passed || e.failed) ? ' · ' + e.passed + t(' passed · ') + e.failed + t(' failed') : ''}</div><div class="cmd">$ ${esc(e.cmd)}</div>`
       : '';
@@ -837,7 +920,7 @@ document.addEventListener('click', async (e) => {
   const d = b.dataset;
   if (d.lang) {
     localStorage.setItem('ar.lang', d.lang);
-    if (!session?.history) history.replaceState(null, '', location.pathname + location.search);
+    if (session && !session.history) history.replaceState(null, '', location.pathname + location.search);
     location.reload();
     return;
   }
@@ -858,6 +941,11 @@ document.addEventListener('click', async (e) => {
   }
   if (d.go != null) {
     pause();
+    if (dialog.open && session.history && reviewMode !== 'process') {
+      dialog.close();
+      location.hash = session.id + '/' + (Number(d.go) + 1);
+      return;
+    }
     if (!$('#feed [data-go="' + d.go + '"]')) clearFilters();
     if (dialog.open) {
       dialog.close();
@@ -885,7 +973,7 @@ document.addEventListener('click', async (e) => {
   }
 });
 document.addEventListener('keydown', (e) => {
-  if (dialog.open || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (!session || dialog.open || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === 'Escape') {
     menu.hidden = true;
     if ($('.detail.full')) $('#expand').click();
@@ -893,7 +981,7 @@ document.addEventListener('keydown', (e) => {
     else clearFilters();
     return;
   }
-  if (['INPUT', 'SELECT'].includes(e.target.tagName)) return;
+  if (reviewMode === 'overview' || ['INPUT', 'SELECT'].includes(e.target.tagName)) return;
   if (e.key === ' ' && (!e.target.matches('button') || e.target.matches('.event,#prev,#next'))) {
     e.preventDefault();
     playing ? pause() : play();
@@ -916,12 +1004,16 @@ document.addEventListener('keydown', (e) => {
 const initial = await api('');
 token = initial.token;
 async function navigate() {
-  const [id, step, from, to] = location.hash.slice(1).split('/');
+  dialog.close();
+  const [route, params] = location.hash.slice(1).split('?');
+  const [id, step, from, to] = route.split('/');
+  $('.detail').classList.remove('full');
   if (!hosted && /^history-[a-f0-9-]{36}$/.test(id)) {
     reviewMode = step === 'changes' ? 'changes' : step ? 'process' : 'overview';
     reviewRange = reviewMode === 'changes' && from && to && Number(from) > 0 && Number(to) > Number(from) ? [Number(from) - 1, Number(to) - 1] : undefined;
-    const wanted = /^\d+$/.test(step || '') ? Number(step) - 1 : undefined;
-    if (Number.isInteger(wanted)) showAllEvents = true;
+    const target = reviewMode === 'changes' ? new URLSearchParams(params).get('step') : step;
+    const wanted = /^\d+$/.test(target || '') ? Number(target) - 1 : undefined;
+    if (reviewMode === 'process' && Number.isInteger(wanted)) showAllEvents = true;
     $('#allEvents').setAttribute('aria-pressed', String(showAllEvents));
     await load(id, wanted);
     return;

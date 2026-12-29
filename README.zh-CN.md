@@ -4,28 +4,38 @@
 
 [**直接体验在线演示**](https://guoxiaoming.com/agent-replay/) · [English](README.md) · [参与贡献](CONTRIBUTING.md) · [MIT 许可](LICENSE)
 
-**macOS 版 Codex 插件首版可本地安装。** 插件包含复盘 Skill 和本地 MCP 工具。项目级自动检查点安排在后续版本。[产品设计](docs/product-design.zh-CN.md)
+**已安装插件？** 回到 Codex 原对话，直接问 **「复盘一下刚才的任务。哪个测试失败了？改了哪里？后来同一个测试通过了吗？」** 回复会附上能打开的原始证据。已有会话可以直接复盘，无需提前录制。
+
+## 在 macOS Codex 中使用
+
+安装一次 Agent Replay 插件即可。插件内的 Skill 负责理解复盘请求，本地 MCP 工具负责读取 Codex 保存的记录和生成链接。准备好 Node.js 22 或更高版本、Git 和新版 Codex CLI。已有仓库时，从仓库根目录执行最后两行。[产品设计](docs/product-design.zh-CN.md)
+
+```sh
+git clone https://github.com/simonguo/agent-replay.git
+cd agent-replay
+codex plugin marketplace add "$PWD"
+codex plugin add agent-replay@agent-replay-local
+```
+
+在 Codex 桌面端打开要复盘的本机 Git 项目。可以直接提问，也可以从 Skill 选择器选 **agent-replay:replay-codex**。如果找不到 Skill，重新打开桌面端并新建对话。无法识别当前会话时，按标题、时间和工作树选择任务。
+
+| 在 Codex 里问 | 如何核对 |
+| --- | --- |
+| 刚才失败的测试，后来通过了吗？ | 点 **查看失败输出** 检查断言。相同目录、相同测试命令有成功复测和中间补丁时，点 **对比这段改动**。 |
+| 失败之后都改了哪些文件？ | 即使尚待复测，回复也会列出已确认的改动。摘要每组最多列 12 个路径，**变更** 页显示记录里的完整列表和可用补丁。 |
+| 这个项目这周哪些任务出现过测试失败？ | 按失败所在轮次的开始时间筛选。只给日期时，从本机当天零点算起。搜索覆盖有限时，回复会注明。 |
+
+命令退出码为 0 且输出中能识别到用例通过，才能确认测试通过。零用例或缺少有效输出时会显示 **命令成功 · 测试结果未知**。**过程** 按步骤回放，事件旁的时间是所在轮次开始时的相对时间。
+
+本机查看器按需启动，每个插件服务保留最近 16 份不同的复盘。复制链接可以保留概览、所选文件和对比范围，链接仅在这台 Mac 上有效。服务退出或记录被淘汰后，回原对话说「重新复盘这次任务，生成新链接」。已有录制的源码快照可以从 **录制记录** 中恢复。项目级自动检查点安排在后续版本。
+
+## 体验示例
 
 从 [07:35 的失败测试](https://guoxiaoming.com/agent-replay/#demo/10) 开始，点开下次成功运行前的改动，看看结算金额为什么会算错。每个步骤都能下载示例代码 ZIP。在线演示只使用模拟数据，不提供上传入口。
 
 界面支持简体中文、英语、日语和西班牙语，可以切换浅色与深色模式。
 
 ![Agent Replay 的时间轴、事件列表与逐行代码对比](docs/replay.zh-CN.png)
-
-## 在 macOS Codex 中使用
-
-准备好 Node.js 22 或更高版本、Git 和新版 Codex CLI，在 Agent Replay 仓库执行一次安装。
-
-```sh
-codex plugin marketplace add "$PWD"
-codex plugin add agent-replay@agent-replay-local
-```
-
-打开 Codex 桌面端，在本机 Git 项目中开始新对话。做完任务后直接问 **「复盘一下刚才的任务。哪个测试失败了？改了哪里？后来同一个测试通过了吗？」** 也可以从 Skill 选择器选 **agent-replay:replay-codex**。安装后如果找不到 Skill，可以重新打开桌面端并新建对话。无法识别当前会话时，Codex 会列出当前工作树的候选任务。想找以前的任务，可以问 **「这个项目这周哪些任务出现过测试失败？」**
-
-回复里的链接会打开这台 Mac 上保存的命令输出和补丁。查看器按需启动，链接在插件的本地服务运行期间有效。链接过期后可以请 Codex 重新生成。可见证据取决于 Codex 实际保存的内容，缺失的测试结果或输出会单独注明。要恢复已有 Agent Replay 快照，可以从查看器的 **录制记录** 选择对应录制。
-
-## 体验示例
 
 准备好 Node.js 22 或更高版本和 Git，无需安装运行时依赖。
 

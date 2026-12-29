@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { historySession } from '../lib/codex-history.mjs';
 import { reviewTools } from '../lib/review-tools.mjs';
+import { analyze, candidates, reviewEvents } from '../public/model.js';
 import { codexHistory } from './fixtures/codex-history.mjs';
 
 test('Codex reviews preserved evidence by worktree and exposes private history links', async (t) => {
@@ -41,6 +43,8 @@ test('Codex reviews preserved evidence by worktree and exposes private history l
   assert.equal(review.task.status, 'completed');
   assert.equal(review.task.turns, 1);
   assert.equal(review.task.filesChanged, 1);
+  assert.deepEqual(review.task.files, [{ path: 'checkout.js', patchAvailable: true }]);
+  assert.deepEqual(review.failure.filesBetween, ['checkout.js']);
   assert.equal(review.failure.previousPass.passed, 1);
   assert.equal(review.failure.nextPass.passed, 2);
   assert.equal(review.failure.nextPass.cwd, project);
@@ -65,4 +69,101 @@ test('Codex reviews preserved evidence by worktree and exposes private history l
   assert.equal(interrupted.task.status, 'interrupted');
   assert.equal(interrupted.latestTest.result, 'unrecorded');
   assert.deepEqual([...new Set(data.calls)].sort(), ['thread/list', 'thread/read', 'thread/turns/list']);
+});
+
+const workspace = fs.realpathSync(process.cwd());
+const thread = {
+  id: '01996a00-54a0-7b0f-b30a-562f1c095d70', cwd: workspace,
+  createdAt: Date.parse('2026-12-21T00:00:00Z') / 1000,
+  updatedAt: Date.parse('2026-12-29T00:00:00Z') / 1000,
+};
+function run(exitCode, aggregatedOutput, command = 'node --test checkout.test.mjs') {
+  return {
+    type: 'commandExecution', cwd: workspace, status: exitCode ? 'failed' : 'completed',
+    command, exitCode, aggregatedOutput,
+  };
+}
+const failure = run(1, '# pass 0\n# fail 1');
+const pass = run(0, '# pass 1\n# fail 0');
+const change = { type: 'fileChange', status: 'completed', changes: [{ path: 'checkout.js' }] };
+
+function reviewFixture(t, turns) {
+  const cwd = fs.realpathSync(fs.mkdtempSync(path.join(process.env.REPLAY_TEST_ROOT || os.tmpdir(), 'codex-search-')));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  assert.equal(spawnSync('git', ['init', '-q'], { cwd }).status, 0);
+  const task = { ...thread, cwd };
+  const plugin = reviewTools(async (project, read) => read(async (method) => {
+    if (method === 'thread/list') return { data: [task] };
+    if (method === 'thread/read') return { thread: task };
+    assert.equal(method, 'thread/turns/list');
+    return { data: turns.toReversed() };
+  }));
+  t.after(() => plugin.close());
+  return {
+    list: (filters) => plugin.call('list_codex_tasks', { workspace: cwd, ...filters }),
+    review: () => plugin.call('review_codex_task', { workspace: cwd, threadId: thread.id }),
+  };
+}
+
+test('failure and path searches use the recorded turn and inclusive local midnight', async (t) => {
+  const before = { id: 'old', startedAt: thread.createdAt, items: [failure, change] };
+  const recent = { id: 'new', startedAt: new Date(2026, 11, 28).getTime() / 1000, items: [pass] };
+  const { list } = reviewFixture(t, [before, recent]);
+  const since = '2026-12-28';
+  assert.deepEqual((await list({ since, failed: true })).items, []);
+  assert.deepEqual((await list({ since, query: 'checkout.js' })).items, []);
+  recent.items = [failure];
+  const match = await list({ since, failed: true, limit: 1 });
+  assert.equal(match.incomplete, false);
+  assert.equal(match.items[0].lastFailureTurnStarted, new Date(recent.startedAt * 1000).toISOString());
+  const later = new Date(recent.startedAt * 1000 + 1).toISOString();
+  assert.deepEqual((await list({ since: later, failed: true })).items, []);
+  delete recent.startedAt;
+  const unknown = await list({ since, failed: true });
+  assert.equal(unknown.incomplete, true);
+  assert.deepEqual(unknown.items, []);
+});
+
+test('an unverified edit is visible even without a patch and links stay tied to their evidence', async (t) => {
+  const items = [failure, change, { ...change, status: 'failed', changes: [{ path: 'ignored.js' }] }];
+  const { review } = reviewFixture(t, [{ id: 'work', items }]);
+  const initial = await review();
+  assert.deepEqual(initial.task.files, [{ path: 'checkout.js', patchAvailable: false }]);
+  assert.deepEqual(initial.failure.filesAfterFailure, ['checkout.js']);
+  assert.equal(initial.failure.compareUrl, undefined);
+  assert.ok(initial.links.changes);
+  assert.equal((await review()).links.overview, initial.links.overview);
+  items.push(run(0, '# tests 0\n# pass 0\n# fail 0'));
+  const empty = await review();
+  assert.equal(empty.latestTest.result, 'unknown');
+  assert.equal(empty.latestTest.commandResult, 'passed');
+  assert.equal(empty.failure.nextPass, undefined);
+  assert.notEqual(empty.links.overview, initial.links.overview);
+  items.push(pass);
+  const verified = await review();
+  assert.equal(verified.failure.nextPass.passed, 1);
+  assert.equal(verified.failure.compareUrl, undefined);
+  const url = new URL(initial.links.overview);
+  const saved = await (await fetch(url.origin + '/api/sessions/' + url.hash.slice(1))).json();
+  assert.equal(saved.events.length, 3);
+});
+
+test('only a confirmed rerun in the same directory and environment resolves a failure', () => {
+  const scope = { root: workspace, worktrees: [workspace] };
+  const wrapped = { ...failure, command: "/bin/zsh -lc 'export TMPDIR=/tmp\nnode --test checkout.test.mjs'" };
+  const items = [
+    change, wrapped, run(0, null), run(0, 'No tests found, exiting with code 0'),
+    { ...pass, status: 'inProgress' }, { ...pass, cwd: workspace + '/other' },
+    { ...pass, command: 'CI=true ' + pass.command }, run(0, 'Tests 1 failed'), pass,
+  ];
+  const { events } = historySession(thread, scope, [{ items }]);
+  assert.deepEqual(reviewEvents(events).failures.map((event) => event.after), [8, 8]);
+  assert.deepEqual(analyze(events).errors, [1, 7]);
+  assert.deepEqual(candidates(events, 7), [{ index: 0, match: false }]);
+  const commands = ['CI=true npm test', 'env CI=true npm test', 'pnpm exec vitest run'];
+  const runs = commands.map((cmd) => run(1, 'Tests 1 failed', cmd));
+  runs.push(run(0, 'Ran 3 tests in 0.01s\n\nOK (skipped=1)', 'python -m unittest'));
+  const session = historySession(thread, scope, [{ items: runs }]);
+  assert.equal(reviewEvents(session.events).failures.length, 3);
+  assert.equal(session.events.at(-1).passed, 2);
 });
