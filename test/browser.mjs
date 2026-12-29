@@ -151,13 +151,19 @@ try {
       assert.equal(await detail.locator('#feed .event').count(), 1);
       assert.equal(await detail.innerText('#detailHead .delta'), '+2 −2');
       await detail.click('#share');
-      assert.equal(await detail.evaluate(() => window.copiedLink), result.failure.compareUrl + '?step=4');
-      await detail.goto(await detail.evaluate(() => window.copiedLink));
-      await detail.waitForFunction(() => document.querySelectorAll('#content .line.plus').length === 2);
-      assert.match(await detail.locator('#content').innerText(), /price = 97.2/);
-      assert.match(await detail.getByRole('link', { name: '在 VS Code 打开当前文件' }).getAttribute('href'), /^vscode:\/\/file\//);
-      assert.equal(await detail.evaluate(() => document.documentElement.scrollWidth), width);
+      const copied = await detail.evaluate(() => window.copiedLink);
+      assert.equal(copied, result.failure.compareUrl + '?step=4');
       await detail.close();
+
+      // The previous comparison must not satisfy the wait for the copied link.
+      const reopened = await browser.newPage({ locale: 'zh-CN', viewport: { width, height: 900 } });
+      reopened.on('pageerror', (error) => errors.push(error.message));
+      await reopened.goto(copied);
+      await reopened.waitForFunction(() => document.querySelectorAll('#content .line.plus').length === 2);
+      assert.match(await reopened.innerText('#content'), /price = 97\.2/);
+      assert.match(await reopened.getByRole('link', { name: '在 VS Code 打开当前文件' }).getAttribute('href'), /^vscode:\/\/file\//);
+      assert.equal(await reopened.evaluate(() => document.documentElement.scrollWidth), width);
+      await reopened.close();
     }
     const items = fixture.turns[0].items;
     items.at(-1).aggregatedOutput = '# tests 0\n# pass 0\n# fail 0';
@@ -165,6 +171,7 @@ try {
     const pendingPage = await browser.newPage({ locale: 'zh-CN', viewport: { width: 320, height: 900 } });
     pendingPage.on('pageerror', (error) => errors.push(error.message));
     await pendingPage.goto(pending.links.overview);
+    await pendingPage.waitForSelector('#reviewSummary');
     const summary = await pendingPage.innerText('#reviewSummary');
     assert.match(summary, /命令成功.*测试结果未知.*未记录同一测试再次通过.*失败后的改动.*checkout.js/s);
     assert.equal(await pendingPage.evaluate(() => document.documentElement.scrollWidth), 320);
